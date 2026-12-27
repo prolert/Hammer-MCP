@@ -50,6 +50,15 @@ public sealed class HammerTarget
         };
     }
 
+    internal SemaphoreSlim CameraGate { get; } = new(1, 1);
+
+    internal IDisposable? TryUseCamera() => CameraGate.Wait(0) ? new CameraLease(CameraGate) : null;
+
+    private sealed class CameraLease(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
     /// <summary>Connection to the adapter; null unless the host explicitly enables it.</summary>
     public Adapter.AdapterLink? Adapter { get; set; }
 

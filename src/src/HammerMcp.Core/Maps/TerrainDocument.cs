@@ -26,6 +26,19 @@ public sealed class TerrainDocument
     /// <summary>A repeated export with identical content can reuse the parsed document.</summary>
     public bool MatchesSource(string text) => string.Equals(_text, text, StringComparison.Ordinal);
 
+    /// <summary>Compare the original and exported solid without applying paste-only restrictions on groups or references.</summary>
+    public void VerifyPaintMetadata(TerrainDocument after, int sideId)
+    {
+        int id = Faces[sideId].BrushId;
+        TerrainPatch.VerifyMetadata(Section(this), Section(after), new Dictionary<int, int> { [id] = id });
+
+        string Section(TerrainDocument document)
+        {
+            var face = document._sources[sideId];
+            return "world\n{\n" + document._text[face.SolidStart..face.SolidEnd] + "\n}\n";
+        }
+    }
+
     private TerrainDocument(string text, Dictionary<int, FaceSource> sources)
     {
         _text = text;

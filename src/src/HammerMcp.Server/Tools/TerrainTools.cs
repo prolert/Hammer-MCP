@@ -135,6 +135,8 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
             token = draft.Token,
             source = live ? "live snapshot" : "saved VMF",
             bound.LiveAvailable,
+            directCandidate = live && target.Adapter is { Connected: true, CanMoveCamera: true,
+                Hello: { Build: TerrainLive.PaintBuild } hello } && hello.Pid == bound.Pid,
             copyOnly = !bound.LiveAvailable,
             encoding = state.Encoding.WebName,
             path = bound.Path,
@@ -241,6 +243,15 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
             result.MissedVertices,
             maxMovement = result.Deltas.Select(d => Vector3.Distance(d.Before, d.After)).DefaultIfEmpty().Max()
         });
+
+    [McpServerTool(Name = "terrain_dab", Destructive = false)]
+    [Description("Stage one Hammer++ non-spatial Add brush dab at a zero-based interior row and column. Channel x, y or z with signed amount up to 128 HU, or alpha up to ±255. Size 1, 3, 5 or 7. The footprint must avoid borders. Preview and validate, then terrain_apply with direct=true for one native Undo on supported editors, otherwise a separate VMF.")]
+    public object Dab(string token, int sideId, int row, int column, string channel, float amount, int size = 1) => Run(() =>
+    {
+        var s = Get(token);
+        var dab = new TerrainDab(sideId, row, column, channel, amount, size);
+        return Stage(s, [dab.Apply(s.Draft.Face(sideId))]);
+    });
 
     [McpServerTool(Name = "terrain_sculpt", Destructive = false)]
     [Description("Stage a batch sculpt with a circular brush. center and optional axis are XYZ arrays. mode: raise, lower, smooth or flatten. amount in HU, smooth uses 0..1. Falloff: smooth, constant, linear, gaussian. Boundaries protected by default. Returns the next token.")]
@@ -367,8 +378,9 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
     }
 
     [McpServerTool(Name = "terrain_apply", Destructive = true)]
-    [Description("Commit a staged revision. Always writes a new verified VMF in generated/. live=true and allowClipboardOverwrite=true also attempt in-place brush replacement in Hammer++ using Copy and Paste Special (new brush/side IDs, one Paste plus a Delete per original, unsaved). If unsafe, keep the full copy. openCopy switches tabs on fallback. Rejects stale snapshots or regressing seams. Never saves the original. Check mode and IDs; inspect means STOP, do not repeat.")]
-    public TerrainApplied Apply(string token, bool live = true, bool allowClipboardOverwrite = false, bool openCopy = false)
+    [Description("Commit a staged revision to a new verified VMF in generated/. For one native Hammer++ dab use direct=true alone (live snapshot, camera adapter, idle editor, standard Add filters). Temporarily moves camera, changes face selection, retains brush/side IDs, one Undo. Falls back only to a copy. Separately, allowClipboardOverwrite=true with live=true permits brush replacement, new IDs, Paste and Delete per original. openCopy switches tabs on fallback. Never saves original. Check mode. inspect means STOP, do not repeat.")]
+    public TerrainApplied Apply(string token, bool live = true, bool allowClipboardOverwrite = false, bool openCopy = false,
+        bool direct = false)
     {
         TerrainApplied Refuse(string reason) => new(false, "refused", reason);
         try
@@ -379,9 +391,12 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                 state = Get(token);
                 if (state.Draft.ChangedCount == 0) return Refuse("No staged changes.");
             }
-            bool replace = state.Bound.LiveAvailable && live && allowClipboardOverwrite;
-            openCopy &= state.Bound.LiveAvailable;
-            string detail = replace ? "replace terrain in Hammer (new IDs, clipboard overwritten) and write a separate VMF" :
+            if (direct && (!live || allowClipboardOverwrite || openCopy))
+                return Refuse("Use direct=true with live=true, allowClipboardOverwrite=false and openCopy=false.");
+            bool replace = !direct && state.Bound.LiveAvailable && live && allowClipboardOverwrite;
+            openCopy &= state.Bound.LiveAvailable && !direct;
+            string detail = direct ? "write a separate VMF and attempt one native paint dab (moves camera and selects face, same IDs)" :
+                replace ? "replace terrain in Hammer (new IDs, clipboard overwritten) and write a separate VMF" :
                 "write a separate terrain VMF" + (openCopy ? " and open it" : "");
             return target.Changes.Run($"Terrain on {Path.GetFileName(state.Bound.Path)}: {detail}", () =>
             {
@@ -390,7 +405,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                     try
                     {
                         if (Get(token) != state) return Refuse("Draft changed before approval.");
-                        var result = Commit(state, replace, openCopy);
+                        var result = Commit(state, replace, openCopy, direct);
                         if (result.Ok || result.Mode == "inspect") _current = null;
                         log.Write($"terrain: {result.Mode}, {result.Message}");
                         return result;
@@ -402,7 +417,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
         catch (Exception ex) when (Recoverable(ex)) { return Refuse(ex.Message); }
     }
 
-    private TerrainApplied Commit(Workspace s, bool replace, bool openCopy)
+    private TerrainApplied Commit(Workspace s, bool replace, bool openCopy, bool direct)
     {
         var (bound, editor) = Bind();
         if (bound != s.Bound) throw new InvalidOperationException("The selected document changed.");
@@ -450,6 +465,15 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
         if (File.ReadAllText(copy, encoding) != edited) throw new IOException("VMF copy verification failed.");
         if (editor is null)
             return new(true, "copy", "Verified separate VMF. Original unchanged. No editor or clipboard operations.", copy);
+        if (direct)
+        {
+            if (failure != null || !s.Live)
+                return new(true, "copy", failure ?? "Direct painting requires a live inspection. Verified separate VMF only.", copy);
+            if (changes.Count != 1 || changes.Values.First() is not { } expected ||
+                TerrainDab.Match(source.Faces[expected.SideId], expected) is not { } dab)
+                return new(true, "copy", "This edit cannot be made with one native dab. Verified separate VMF only.", copy);
+            return editor.PaintDirect(text, source, expected, dab, copy);
+        }
         int[] brushIds = changes.Values.Select(f => f.BrushId).Distinct().ToArray();
         var result = editor.Apply(text, edited, roundTrip, brushIds, copy, replace, openCopy);
         return failure == null ? result : result with { Message = failure + " " + result.Message };

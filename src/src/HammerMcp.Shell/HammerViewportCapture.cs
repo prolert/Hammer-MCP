@@ -69,6 +69,21 @@ public static partial class HammerViewportCapture
         return new(images, warnings);
     }
 
+    internal static (nint Handle, int X, int Y) SingleCameraCenter(nint document)
+    {
+        var panes = new List<nint>();
+        EnumChildWindows(document, (window, _) =>
+        {
+            if (NativeMethods.IsWindowVisible(window) && ViewKind(window) == HammerViewportKind.Camera)
+                panes.Add(window);
+            return true;
+        }, 0);
+        if (panes.Count != 1 || !GetClientRect(panes[0], out var area) ||
+            area.Right is < 240 or > 32767 || area.Bottom is < 180 or > 32767)
+            throw new InvalidOperationException("Keep exactly one visible 3D view at least 240 x 180 pixels.");
+        return (panes[0], area.Right / 2, area.Bottom / 2);
+    }
+
     internal static nint CameraPane(nint document)
     {
         nint pane = 0;

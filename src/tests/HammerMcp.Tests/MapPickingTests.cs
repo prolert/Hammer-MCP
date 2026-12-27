@@ -6,6 +6,17 @@ namespace HammerMcp.Tests;
 public class MapPickingTests
 {
     [Fact]
+    public void PaintRayCanDetectCoincidentFaces()
+    {
+        var picker = MapPicking.Create(Read(Box(2) + Box(3)));
+        var hit = picker.Pick(new(32, 32, 256), -Vector3.UnitZ)!;
+        var other = picker.Pick(new(32, 32, 256), -Vector3.UnitZ, hit.Distance + .25f, excludeSideId: hit.SideId);
+        Assert.NotNull(other);
+        Assert.NotEqual(hit.SideId, other.SideId);
+        Assert.Equal(hit.Position, other.Position);
+    }
+
+    [Fact]
     public void PicksNearestVisibleSolidAndKeepsFaceId()
     {
         var picker = MapPicking.Create(Read(Box(2) + Box(3, 100)));

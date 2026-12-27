@@ -84,7 +84,7 @@ public sealed class MapPicking
     }
 
     /// <summary>Nearest double-sided surface hit; directions need not be normalized. Distances are Hammer units.</summary>
-    public Hit? Pick(Vector3 origin, Vector3 direction, float maxDistance = 32768)
+    public Hit? Pick(Vector3 origin, Vector3 direction, float maxDistance = 32768, int? excludeSideId = null)
     {
         if (!Finite(origin) || !Finite(direction) || !float.IsFinite(direction.LengthSquared()) || direction.LengthSquared() < 1e-10f)
             throw new ArgumentException("The ray requires a finite origin and nonzero finite direction.");
@@ -94,6 +94,7 @@ public sealed class MapPicking
         Hit? nearest = null;
         foreach (var t in _triangles)
         {
+            if (t.Face.SideId == excludeSideId) continue;
             var edge1 = t.B - t.A;
             var edge2 = t.C - t.A;
             var p = Vector3.Cross(direction, edge2);

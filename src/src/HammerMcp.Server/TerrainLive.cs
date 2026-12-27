@@ -11,7 +11,7 @@ public sealed record TerrainApplied(bool Ok, string Mode, string Message, string
 
 /// <summary>Paste and verify before removing originals. All calls run under BrushTools.DocumentGate.</summary>
 [SupportedOSPlatform("windows")]
-internal sealed class TerrainLive(HammerTarget target, HammerProcess process, HammerBrushWindow window, string path)
+internal sealed partial class TerrainLive(HammerTarget target, HammerProcess process, HammerBrushWindow window, string path)
 {
     internal void Check()
     {
@@ -71,26 +71,26 @@ internal sealed class TerrainLive(HammerTarget target, HammerProcess process, Ha
         }
         catch (Exception e) when (CameraError(e)) { /* Never turn a committed edit into a retryable failure. */ }
         return result with { Message = result.Message + " Camera restoration could not be verified." };
-
-        CameraTourPlan.View ReadView()
-        {
-            var frame = adapter!.ReadLiveAsync("get_camera").GetAwaiter().GetResult();
-            Vector3 Read(string key)
-            {
-                if (frame[key] is not System.Text.Json.Nodes.JsonArray { Count: 3 } xyz)
-                    throw new InvalidOperationException("No camera coordinates.");
-                var coordinates = xyz.Select(x => x?.GetValue<float>() ?? float.NaN).ToArray();
-                return coordinates.All(float.IsFinite) ? new Vector3(coordinates) :
-                    throw new InvalidOperationException("Invalid camera coordinates.");
-            }
-            var eye = Read("position");
-            var forward = MapPicking.ScreenDirection(Read("forward"), .5f, .5f, 90, 1);
-            return new("before", eye, eye + forward * 256);
-        }
-
-        static bool CameraError(Exception e) => e is InvalidOperationException or IOException or TimeoutException
-            or OperationCanceledException or System.Text.Json.JsonException or FormatException or ArgumentException;
     }
+
+    private CameraTourPlan.View ReadView()
+    {
+        var frame = target.Adapter!.ReadLiveAsync("get_camera").GetAwaiter().GetResult();
+        Vector3 Read(string key)
+        {
+            if (frame[key] is not System.Text.Json.Nodes.JsonArray { Count: 3 } xyz)
+                throw new InvalidOperationException("No camera coordinates.");
+            var coordinates = xyz.Select(x => x?.GetValue<float>() ?? float.NaN).ToArray();
+            return coordinates.All(float.IsFinite) ? new Vector3(coordinates) :
+                throw new InvalidOperationException("Invalid camera coordinates.");
+        }
+        var eye = Read("position");
+        var forward = MapPicking.ScreenDirection(Read("forward"), .5f, .5f, 90, 1);
+        return new("before", eye, eye + forward * 256);
+    }
+
+    private static bool CameraError(Exception e) => e is InvalidOperationException or IOException or TimeoutException
+        or OperationCanceledException or System.Text.Json.JsonException or FormatException or ArgumentException;
 
     private TerrainApplied ApplyCore(string text, string edited, IReadOnlyDictionary<int, TerrainFace> expected, int[] brushIds,
         string copy, bool live, bool openCopy)

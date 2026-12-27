@@ -32,6 +32,12 @@ internal static class AgentInstructions
           Other Source 1 editors use only the saved VMF. Use refresh=true after external edits. Pass the latest token to
           each staged operation. Check terrain_neighbors, terrain_find_gaps, terrain_preview and terrain_validate.
           terrain_history undoes a stroke or discards the draft. The draft is local to this server.
+        - For a single direct displacement dab use terrain_inspect(live=true,refresh=true,vertices=true).
+          Check directCandidate. Stage terrain_dab using a zero-based interior row/column and signed x/y/z or alpha.
+          Preview and validate. Use terrain_apply(token,direct=true) alone for a native paint dab with existing
+          brush and side IDs and one Hammer Undo. Keep Hammer idle. This moves the camera and selects a face.
+          Check mode=direct. On copy report the separate VMF. On inspect STOP. Never retry a paint automatically.
+          When asked to keep IDs or use one Undo, never switch to clipboard replacement.
         - For requested live changes with clipboard replacement allowed, terrain_apply with live=true and
           allowClipboardOverwrite=true tries verified brush replacement in Hammer++. Otherwise request a separate VMF.
           Check mode. A live result changes IDs, leaves edits unsaved and also returns a copy. Copy mode preserves IDs.

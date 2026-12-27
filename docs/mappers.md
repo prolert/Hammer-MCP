@@ -42,6 +42,12 @@ args = ["--stdio", "--vmf", "C:/Tools/Hammer-MCP/samples/terrain-lab.vmf"]
 
 File mode binds one local input at launch. It rejects HTTP and editor flags. `hammer_status` then returns `mode=File`, `running=false`, and the selected VMF path. The file format for terrain is Source 1 VMF with quadrilateral displacement powers 2–4. Source 2 VMAP and GoldSrc maps use different formats. Legacy 8-bit VMF bytes outside edited rows are preserved. Non-UTF-8 labels may display incorrectly.
 
+## Paint directly in Hammer++
+
+For one local adjustment, use the standard Hammer++ brush in an idle editor. The verified build is 8873 x64 (`hpp-gmod-8873-x64`) with stock filters and one visible 3D view. Start the server with `--stdio --pid 1234 --adapter` using the actual PID. Close face tools and clear selections. Keep the mouse and camera still until the call returns.
+
+On a disposable copy of the bundled lab, ask the agent to raise row 4, column 4 on side 45 by 16 HU with a 3×3 `terrain_dab`. Preview it and use `terrain_apply` with `direct=true`. Keep IDs and disallow clipboard replacement. A verified `direct` result leaves one unsaved Hammer edit. Ctrl+Z reverses the dab. A `copy` result leaves a separate VMF. On `inspect`, stop and review the editor before doing anything else. [Details and parameters](terrain-vision.md#5-apply).
+
 ## Tool groups
 
 - **3D.** Call `scene_render` with `{"eye":[320,-80,258],"target":[180,96,10],"width":840,"height":480,"seams":true}`. Query pixel (420,240) with `scene_pick` and the latest `renderId`. Use `clipMin` and `clipMax` to cut through walls and `highlightIds` to inspect problem areas. Use `check_brush_overlaps`, `check_model_clipping` with assets, and `terrain_validate` to identify issues. These images show saved geometry. Lighting is directional, cuts are open and model materials are simplified. Check warnings for omitted objects and texture fallbacks.
@@ -73,6 +79,10 @@ File mode binds one local input at launch. It rejects HTTP and editor flags. `ha
 
 **В редакторе.** Для подключения к запущенному Hammer используйте `--stdio --auto`, при нескольких процессах укажите `--stdio --pid 1234` с нужным PID. Камера и выделение поддерживаемых версий Hammer++ доступны с отдельным флагом `--adapter`. Проверьте путь карты и режим перед правкой. При `copyOnly=true` доступна только сохранённая версия.
 
-**Проверка.** `scene_render` показывает сохранённую карту с любого ракурса, `scene_pick` определяет объект под пикселем. `terrain_batch` объединяет мазки в один шаг отмены черновика. Для сверки внешних изменений вызовите `terrain_sync`. Перед применением используйте `terrain_preview` и `terrain_validate`. Живое применение в Hammer++ требует разрешения на замену буфера обмена, меняет ID брашей и может добавить несколько шагов отмены. Если сервер вернул `inspect`, остановитесь и проверьте историю Hammer++.
+**Прямой мазок.** В Hammer++ 8873 x64 (`hpp-gmod-8873-x64`) со стандартными фильтрами и одним 3D-окном подключите `--adapter`, снимите выделение и закройте панель редактирования граней. Пока сервер работает, оставьте мышь и камеру в покое. Для пробы откройте копию учебной карты и попросите «Подними вершину на грани 45 в строке 4, столбце 4 на 16 единиц кистью 3×3 через terrain_dab. Покажи превью, проверь швы и примени с direct=true. Сохрани ID. Замена брашей запрещена».
+
+При `mode=direct` мазок остаётся в открытой карте, его отменяет один Ctrl+Z. При `copy` заберите отдельную VMF. При `inspect` остановитесь и проверьте историю Hammer++, повторять мазок опасно. Старый режим замены брашей через буфер обмена меняет ID и может добавить несколько шагов отмены.
+
+**Проверка.** `scene_render` показывает сохранённую карту с любого ракурса, `scene_pick` определяет объект под пикселем. `terrain_batch` объединяет мазки в один шаг отмены черновика. Для сверки внешних изменений вызовите `terrain_sync`. Перед применением используйте `terrain_preview` и `terrain_validate`.
 
 **Ограничения.** Рендер показывает геометрию с упрощённым освещением. `clip_generate` строит выпуклые призмы. `player_route` оценивает путь по статичной геометрии, не воспроизводит физику конкретной игры. Для заметок и истории между сеансами включайте `persist=true` явно. Окончательно проверяйте карту после компиляции в игре.

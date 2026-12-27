@@ -35,6 +35,7 @@ public sealed class LiveTools(HammerTarget target)
     /// </summary>
     private async Task<JsonObject> AimAsync(Adapter.AdapterLink adapter, System.Numerics.Vector3 position, System.Numerics.Vector3 lookAt, CancellationToken cancel)
     {
+        using var lease = target.TryUseCamera() ?? throw new InvalidOperationException("Hammer camera busy.");
         using var drawing = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393) && target.Current() is { } editor ? HammerViewportCapture.KeepDrawing(editor) : null;
         var moved = await adapter.MoveCameraAsync(position, lookAt, cancel);
         if ((string?)moved["type"] == "error")

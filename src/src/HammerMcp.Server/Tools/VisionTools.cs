@@ -21,7 +21,7 @@ public sealed class VisionTools(HammerTarget target)
     private sealed record Frame(CameraTourPlan.View View, float? Fov, IReadOnlyList<ImageContentBlock> Images);
     private sealed record Baseline(Binding Binding, CameraTourPlan Plan, int Size, DateTime At, IReadOnlyList<Frame> Frames);
     private readonly Dictionary<string, Baseline> _baselines = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _tourGate = new(1, 1);
+    private SemaphoreSlim _tourGate => target.CameraGate;
     private readonly SavedMapPickingCache _picking = new();
 
     [McpServerTool(Name = "camera_tour", Destructive = false, OpenWorld = false)]
@@ -35,7 +35,7 @@ public sealed class VisionTools(HammerTarget target)
         if (action is not ("baseline" or "compare" or "forget"))
             return Error("action must be baseline, compare or forget.");
         if (!await _tourGate.WaitAsync(0, cancellationToken))
-            return Error("Another camera tour is running; wait until it has restored the camera.");
+            return Error("Hammer camera busy. Wait until the current operation has finished.");
         try
         {
             if (action == "forget")

@@ -34,7 +34,7 @@ try
         [
             "terrain_inspect", "terrain_neighbors", "terrain_find_gaps", "terrain_validate", "terrain_sculpt",
             "terrain_paint_alpha", "terrain_sew", "terrain_conform", "terrain_set_vertices", "terrain_power",
-            "terrain_history", "terrain_preview", "terrain_apply",
+            "terrain_history", "terrain_preview", "terrain_apply", "terrain_dab",
         ];
         Require(terrainNames.All(toolNames.Contains) && toolNames.Contains("terrain_batch") && toolNames.Contains("terrain_sync"),
             "Missing saved-file terrain tools.");
@@ -143,9 +143,71 @@ try
         await basic.Initialize();
         var tools = await basic.ToolNames();
         Require(tools.Contains("terrain_preview") && tools.Contains("terrain_inspect") &&
-            !tools.Overlaps(["terrain_apply", "terrain_set_vertices", "terrain_batch", "save_map", "clip_generate", "prop_scatter"]),
+            !tools.Overlaps(["terrain_apply", "terrain_dab", "terrain_set_vertices", "terrain_batch", "save_map", "clip_generate", "prop_scatter"]),
             "Basic must be read-only.");
         await Inspect(basic);
+    }
+
+    await using (var direct = new StdioSession(cli, original))
+    {
+        await direct.Initialize();
+        var before = await Inspect(direct);
+        var revision = Token(before);
+        var unchanged = Face(before).DeepClone();
+        var boundary = await direct.Call("terrain_dab", new
+        {
+            token = revision, sideId, row = 0, column, channel = "z", amount = 8, size = 1,
+        }, allowError: true);
+        Require((bool?)boundary["ok"] == false, "Native dab accepted a boundary vertex.");
+        var afterBoundary = await Inspect(direct);
+        Require(Token(afterBoundary) == revision && (int?)afterBoundary["staged"] == 0 &&
+            JsonNode.DeepEquals(Face(afterBoundary), unchanged), "Rejected boundary dab changed the draft.");
+
+        var staged = await direct.Call("terrain_dab", new
+        {
+            token = revision, sideId, row, column, channel = "z", amount = 8, size = 3,
+        });
+        Require((int?)staged["changedFaces"] == 1 && Token(staged) != revision,
+            "Native dab did not stage a versioned face change.");
+        var expected = unchanged.DeepClone();
+        foreach (var vertex in expected["vertices"]!.AsArray())
+        {
+            int distance = Math.Abs(vertex!["row"]!.GetValue<int>() - row) +
+                Math.Abs(vertex["column"]!.GetValue<int>() - column);
+            if (distance <= 1)
+                vertex["position"]![2] = vertex["position"]![2]!.GetValue<float>() + (distance == 0 ? 8 : 4);
+        }
+        Require(JsonNode.DeepEquals(Face(await Inspect(direct))["vertices"], expected["vertices"]),
+            "Native 3x3 dab did not produce the predicted center and neighbor weights.");
+
+        var generated = Path.Combine(maps, "generated");
+        int copiesBeforeConflict = Directory.EnumerateFiles(generated, "*.vmf").Count();
+        var conflicting = await direct.Call("terrain_apply", new
+        {
+            token = Token(staged), direct = true, allowClipboardOverwrite = true,
+        }, allowError: true);
+        Require((bool?)conflicting["ok"] == false && (string?)conflicting["mode"] == "refused" &&
+            Directory.EnumerateFiles(generated, "*.vmf").Count() == copiesBeforeConflict &&
+            Token(await Inspect(direct)) == Token(staged),
+            "Conflicting direct and brush-replacement flags changed the draft or wrote a copy.");
+        await CheckOriginals();
+
+        var applied = await direct.Call("terrain_apply", new { token = Token(staged), direct = true });
+        string copy = (string?)applied["copy"] ?? throw new InvalidOperationException("Offline native dab returned no copy.");
+        Require((bool?)applied["ok"] == true && (string?)applied["mode"] == "copy" &&
+            (int?)applied["undoSteps"] == 0 && File.Exists(copy) &&
+            SamePath(Path.GetDirectoryName(copy), generated) && !SamePath(copy, original),
+            "Offline direct=true must create a separate VMF with no editor undo steps.");
+        await using var saved = new StdioSession(cli, copy);
+        await saved.Initialize();
+        await CheckStatus(saved, copy);
+        var restored = Face(await Inspect(saved));
+        Require((int?)restored["sideId"] == (int?)unchanged["sideId"] &&
+            (int?)restored["brushId"] == (int?)unchanged["brushId"] &&
+            (int?)restored["power"] == (int?)unchanged["power"] &&
+            JsonNode.DeepEquals(restored["vertices"], expected["vertices"]),
+            "Offline direct copy did not preserve IDs and the complete predicted displacement grid.");
+        await CheckOriginals();
     }
 
     // Ordinary UTF-8, BOM and older code-page files must retain bytes outside edited VMF rows.
@@ -182,7 +244,7 @@ try
         var conflict = await test.Call("terrain_sync", new { token = Token(again) }, allowError: true);
         Require((bool?)conflict["ok"] == false && (int?)conflict["conflicts"]?[0] == sideId, "A concurrent edit to the same face was lost.");
     }
-    Console.WriteLine("PASS: stdio file mode, Basic, Unicode paths, XYZ/alpha, stale token, preview, validated copy, restart, batch undo, encodings and reconciliation.");
+    Console.WriteLine("PASS: stdio file mode, Basic, Unicode paths, XYZ/alpha, native dab copy, direct flag conflict, protected boundary, stale token, preview, validated copy, restart, batch undo, encodings and reconciliation.");
 
     async Task CheckOriginals()
     {

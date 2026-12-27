@@ -104,6 +104,8 @@ public sealed class ViewportTools(HammerTarget target)
         }
         if (spots.Count == 0)
             return Error("The place is closed in by brushes on all sides: there is no point to look at it from.");
+        using var lease = target.TryUseCamera();
+        if (lease == null) return Error("Hammer camera busy.");
         System.Text.Json.Nodes.JsonObject before;
         try
         {

@@ -7,6 +7,19 @@ namespace HammerMcp.Tests;
 public class TerrainDocumentTests
 {
     [Fact]
+    public void DirectPaintRetainsExtensionAndLightmapMetadata()
+    {
+        var text = Fixture().Replace("\"material\" \"test/blend\"", "\"material\" \"test/blend\"\n\"lightmapscale\" \"16\"");
+        var source = TerrainDocument.Parse(text);
+        var face = new TerrainDab(14, 2, 2, "alpha", 16, 3).Apply(source.Faces[14]);
+        var painted = source.Render(new Dictionary<int, TerrainFace> { [14] = face });
+        source.VerifyPaintMetadata(TerrainDocument.Parse(painted), 14);
+        foreach (var altered in new[] { painted.Replace("verbatim extension", "changed"),
+                     painted.Replace("\"lightmapscale\" \"16\"", "\"lightmapscale\" \"32\"") })
+            Assert.Throws<InvalidDataException>(() => source.VerifyPaintMetadata(TerrainDocument.Parse(altered), 14));
+    }
+
+    [Fact]
     public void ReadsAsymmetricClockwiseGridAndKeepsUnchangedTextExactly()
     {
         var text = Fixture();

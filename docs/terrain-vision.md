@@ -52,18 +52,33 @@ Preview PNGs compare original and proposed surfaces in isometric, perspective, t
 
 ## 5. Apply
 
+### One direct dab
+
+1. Use a saved VMF, Hammer++ 8873 x64 (`hpp-gmod-8873-x64`), its stock displacement filters, the camera adapter, and exactly one visible 3D pane at least 240×180. Clear the selection and close face tools. Keep Hammer idle. The operation temporarily aims the camera, changes face selection and may recenter 2D panes. The server attempts to restore the 3D pose.
+2. Run `terrain_inspect` with `{"live":true,"refresh":true,"vertices":true,"sideIds":[45]}` on the sample. Confirm `source="live snapshot"` and `directCandidate=true`. The latter checks adapter eligibility only. Use the returned token.
+3. Stage `terrain_dab` with `{"token":"T","sideId":45,"row":4,"column":4,"channel":"z","amount":16,"size":3}`. Zero-based indices address the current grid. Signed x/y/z amounts are limited to ±128 HU and alpha to ±255. Add brush sizes 1, 3, 5 and 7 affect at most 1, 5, 13 and 25 vertices. All must be interior. Each step away from the center halves the weight. Alpha clamps at 0 and 255.
+4. Preview and validate. Use `terrain_apply` with `{"token":"T2","direct":true}` and the new token. This mode excludes clipboard replacement, opening a copy and `live=false`. A single representable dab staged by other tools also works. Arbitrary vertex batches, edge sewing and power changes use the separate copy. A direct attempt never falls back to replacement.
+5. Check the mode. The server checks the center ray against exported brush geometry, verifies the active document, pane and paint settings, then sends one paint click. Point entities, props and user input can interfere with selection. The server re-exports and checks grids, IDs and painted solid metadata. A mismatch after dispatch requires manual inspection. No automatic Undo is sent.
+
+### Output modes
+
 The server rechecks the document and surface, reparses every changed solid, checks all seams, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Check `source` and `copyOnly` after inspection. Only a supported Hammer++ live session can use `live=true` with `allowClipboardOverwrite=true` to replace brushes. Setting `openCopy=true` opens a fallback copy in that session. File-only mode ignores these three options.
 
 | Mode | Meaning |
 | --- | --- |
+| `direct` | One native paint dab. Original brush and side IDs, no clipboard use. The unsaved dab takes one Hammer Undo. |
 | `live` | Hammer++ pasted verified replacements at original coordinates and removed originals. Use the returned brush and displacement side ID mapping and inspect the new grids. The document remains unsaved. |
 | `copy`, `copy-open` | The full file preserves original IDs. Check the message and use the returned path. A saved-file copy excludes unsaved edits. |
 | `refused` | Resolve stale state or validation issues before applying. |
-| `inspect` | Stop. A paste may have completed. Review the active map, the returned file and Hammer's undo history. Never retry automatically. |
+| `inspect` | Stop. A paint click or paste may have completed. Review the active map, the returned file and Hammer's undo history. Never retry automatically. |
+
+### Clipboard replacement only
 
 Live editing uses standard editor commands. It replaces the editor clipboard, changes selection and can move the camera. The server attempts to restore the pose with a connected camera adapter. It checks positions, alpha, IDs, UV axes, other metadata and references before deleting originals. Only isolated visible world solids are eligible, up to 64 per call. Split batches by manual VisGroup. Grouped solids, referenced faces and ambiguous membership use the separate-file path. Each paste, group assignment and deletion can add separate undo entries. Live replacement is not atomic. Keep a backup. Save only with the map owner's authorization.
 
 ## 6. Verify
+
+To exercise real paint and Undo, open a fresh disposable copy of `samples/terrain-lab.vmf` in the supported editor. Append `--paint-lab` to the command below, using the matching PID and absolute path. This explicitly enables the adapter, paints two grids, checks each Undo and leaves safety copies in `generated/`. Run it on the editor's desktop. Use an isolated test session.
 
 Run the optional stdio lifecycle check on a saved test map using .NET 10. Supply the real CLI path, process ID, VMF path and one displacement side ID. It stages an in-memory edit, checks token rejection, then undoes and discards the draft.
 
