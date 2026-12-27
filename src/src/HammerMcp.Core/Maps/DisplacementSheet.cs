@@ -8,6 +8,7 @@ internal sealed class DisplacementSheet
     private const int Cells = 16;
 
     public VmfBrush Brush { get; }
+    public int SideId { get; }
     public Vector3[] Mesh { get; }
     public Vector3 Min { get; }
     public Vector3 Max { get; }
@@ -18,9 +19,10 @@ internal sealed class DisplacementSheet
     private readonly Vector2 _lo, _step;
     private readonly List<int>?[] _grid = new List<int>?[Cells * Cells];
 
-    private DisplacementSheet(VmfBrush brush, Vector3 normal, Vector3[] mesh)
+    private DisplacementSheet(VmfBrush brush, int sideId, Vector3 normal, Vector3[] mesh)
     {
         (Brush, Mesh, _normal) = (brush, mesh, normal);
+        SideId = sideId;
         Min = mesh.Aggregate(Vector3.Min);
         Max = mesh.Aggregate(Vector3.Max);
         _u = Vector3.Normalize(Vector3.Cross(MathF.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX, normal));
@@ -49,7 +51,7 @@ internal sealed class DisplacementSheet
             {
                 if (Build(body.Faces[i], brush.Faces[i].Displacement ?? "") is not { } mesh)
                     return null;
-                sheets.Add(new(brush, body.Sides[i].Normal, mesh));
+                sheets.Add(new(brush, brush.Faces[i].Id, body.Sides[i].Normal, mesh));
             }
         return sheets;
     }

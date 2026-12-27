@@ -162,7 +162,7 @@ public sealed class StatusTools(HammerRegistry registry, HammerTarget target, Ha
         if (map is null)
             return new { error = "no saved map open in the attached Hammer" };
         var file = new FileInfo(map);
-        return new { path = map, source, saved = file.LastWriteTime, sizeBytes = file.Length, summary = VmfSummary.Read(map) };
+        return new { path = map, source, saved = file.LastWriteTime, sizeBytes = file.Length, summary = SavedMapReadCache.Shared.GetSummary(map, cache: !fromAutosave) };
     }
 
     [McpServerTool(Name = "list_entities", ReadOnly = true)]
@@ -179,7 +179,7 @@ public sealed class StatusTools(HammerRegistry registry, HammerTarget target, Ha
         if (map is null)
             return new { error = "no saved map open in the attached Hammer (or nothing attached)" };
         var center = x is { } cx && y is { } cy && z is { } cz ? new System.Numerics.Vector3(cx, cy, cz) : (System.Numerics.Vector3?)null;
-        var query = MapEntities.Read(map).AsEnumerable();
+        var query = SavedMapReadCache.Shared.GetEntities(map, cache: !fromAutosave).AsEnumerable();
         if (className is not null)
             query = query.Where(e => string.Equals(e.ClassName, className, StringComparison.OrdinalIgnoreCase));
         if (nameContains is not null)

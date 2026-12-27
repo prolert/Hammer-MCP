@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using HammerMcp.Core.Images;
 
 namespace HammerMcp.Shell;
 
@@ -61,11 +62,23 @@ public static partial class HammerViewportCapture
             if (image is not null)
                 images.Add(image);
             else
-                warnings.Add("The 3D viewport did not render a usable frame. Bring Hammer to the foreground and aim the camera at geometry, then try again.");
+                warnings.Add("The 3D viewport returned a blank or near-empty camera render surface. No image was returned. Restore a rendered editor view and aim the camera at visible geometry before retrying.");
         }
         if (HammerBrushWindow.ActiveDocument(frame) != document || IsIconic(frame))
             throw new InvalidOperationException("The active Hammer document or viewport changed during capture.");
         return new(images, warnings);
+    }
+
+    internal static nint CameraPane(nint document)
+    {
+        nint pane = 0;
+        EnumChildWindows(document, (window, _) =>
+        {
+            if (NativeMethods.IsWindowVisible(window) && ViewKind(window) == HammerViewportKind.Camera)
+                pane = window;
+            return pane == 0;
+        }, 0);
+        return pane;
     }
 
     private static unsafe HammerViewportKind? ViewKind(nint window)
@@ -180,24 +193,19 @@ public static partial class HammerViewportCapture
 
     private static unsafe bool HasFlatScene(Bitmap bitmap)
     {
-        // Ignore the Camera label and pane borders. Legacy Hammer can return only that chrome
-        // when the render surface is unavailable. Check all interior pixels to retain thin wireframes.
-        var rect = new Rectangle(2, 32, bitmap.Width - 4, bitmap.Height - 34);
-        if (rect.Width <= 0 || rect.Height <= 0)
-            return true;
+        // Scan existing raw pixels before PNG encoding/scaling. The pure row scanner ignores chrome,
+        // catches blank white/black surfaces with edge artifacts, and preserves subtle dark geometry.
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var pixels = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         try
         {
-            const uint rgb = 0x00ff_ffff;
-            var first = ((uint*)pixels.Scan0)[0] & rgb;
+            var content = new ViewportFrameContent(rect.Width, rect.Height);
             for (int y = 0; y < rect.Height; y++)
             {
                 var row = (uint*)(pixels.Scan0 + y * pixels.Stride);
-                for (int x = 0; x < rect.Width; x++)
-                    if ((row[x] & rgb) != first)
-                        return false;
+                content.AddRow(new ReadOnlySpan<uint>(row, rect.Width));
             }
-            return true;
+            return content.IsBlank();
         }
         finally
         {

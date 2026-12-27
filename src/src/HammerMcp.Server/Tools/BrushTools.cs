@@ -11,7 +11,8 @@ namespace HammerMcp.Server.Tools;
 [SupportedOSPlatform("windows")]
 public sealed class BrushTools(HammerTarget target, ActivityLog log)
 {
-    private readonly object _gate = new();
+    internal object DocumentGate { get; } = new();
+    private object _gate => DocumentGate;
 
     [McpServerTool(Name = "list_live_brushes", ReadOnly = false, Destructive = false, Idempotent = true)]
     [Description("List brush IDs, materials and plane-point bounds from the open Source 1 Hammer map, including unsaved edits. Use a unique visible ID with move_brush, scale_brush or delete_brush. Uses Hammer's VMF Export to a temporary file: it does not save or reload the open map, but it drives Hammer's Export dialog (Hammer is busy meanwhile, a big map takes longer) and may change the folder Hammer's file dialogs open in.")]

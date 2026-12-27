@@ -4,6 +4,8 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
+**Fork feature** · [Hammer++ terrain, faster saved-map reads and camera tools](docs/terrain-vision.md). Based on `develop`. Native camera support requires explicit `--adapter`.
+
 <p align="center">
   <b>Let AI agents see and edit maps in Valve Hammer Editor — live.</b><br>
   An <a href="https://modelcontextprotocol.io">MCP</a> server for Hammer (Source 1), <a href="https://github.com/ficool2/HammerPlusPlus-Website">Hammer++</a> and friends.

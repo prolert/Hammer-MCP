@@ -15,6 +15,21 @@ internal static class AgentInstructions
         sounds, sound script names (Ambient.Wind), sprites and particles of the game by name (loose files and VPKs) - use
         its keyValue for model / material / message keyvalues instead of guessing paths.
 
+        Hammer++ terrain and vision, when listed by tools/list
+        - Check processId, family, openMap, savedMapVersion, shellChannel and liveEdits. If multiple editors are open,
+          explicitly target one PID. Saved reads are cached. Use get_entities for batches of up to 1000 IDs.
+        - camera_tour records and compares fixed views. hammer_pick and selection_inspect resolve saved geometry.
+          Do not infer unsaved IDs from a screenshot. For blank frames use terrain_preview and verify actual grids.
+        - terrain_inspect captures live terrain once. Use refresh=true after external edits. Pass the latest token to
+          each staged operation. Check terrain_neighbors, terrain_find_gaps, terrain_preview and terrain_validate.
+          terrain_history undoes a stroke or discards the draft. The draft is local to this server.
+        - For requested live changes with clipboard replacement allowed, terrain_apply with live=true and
+          allowClipboardOverwrite=true tries verified brush replacement in Hammer++. Otherwise request a separate VMF.
+          Check mode. A live result changes IDs, leaves edits unsaved and also returns a copy. Copy mode preserves IDs.
+          On inspect STOP and review the editor and undo history. Never retry a partial paste automatically.
+          When live export is unavailable, inspect with live=false and apply with live=false for a saved-file copy.
+          Only save the original on user authorization.
+
         How live edits work (shell channel):
         - Edits go into the map currently open in Hammer and appear immediately. Creation, deletion and rotation can be
           undone (undo / Ctrl+Z); keyvalue changes cannot - read the old value with get_entity first if it matters.

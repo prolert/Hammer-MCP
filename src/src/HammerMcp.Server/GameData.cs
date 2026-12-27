@@ -15,8 +15,7 @@ public sealed class GameData(HammerTarget target, HammerMcp.Core.Registry.Hammer
     private readonly Lock _lock = new();
     private string? _cacheKey;
     private FgdDocument? _cache;
-    private string? _assetsKey;
-    private AssetResolver? _assets;
+    private readonly GameAssetCache _assetCache = new();
 
     public sealed record Selection(string? ConfigFile, IReadOnlyList<HammerGameConfig> Configs, HammerGameConfig? Active, string? Problem);
 
@@ -104,7 +103,7 @@ public sealed class GameData(HammerTarget target, HammerMcp.Core.Registry.Hammer
 
     /// <summary>
     /// Content lookup for a config: GameDir\gameinfo.txt search paths; |all_source_engine_paths| = GameExeDir (the folder of
-    /// the game exe, e.g. ...\Half-Life 2). Rebuilt when gameinfo.txt changes.
+    /// the game exe, e.g. ...\Half-Life 2). Includes GMod's local cfg/mount.cfg; checks metadata, rebuilding only on changes.
     /// </summary>
     public AssetResolver? Assets(HammerGameConfig config)
     {
@@ -115,17 +114,11 @@ public sealed class GameData(HammerTarget target, HammerMcp.Core.Registry.Hammer
             return null;
         var root = EngineRoot(config.GameExeDir is { Length: > 0 } exeDir ? exeDir
             : config.Tools.TryGetValue("GameExe", out var exe) && exe.Length > 0 ? Path.GetDirectoryName(exe) : null);
-        var key = $"{gameinfo}@{File.GetLastWriteTimeUtc(gameinfo).Ticks}@{root}";
-        lock (_lock)
+        return _assetCache.Get(gameinfo, root, () =>
         {
-            if (_assetsKey != key || _assets is null)
-            {
-                var steam = SteamRoot() is { } steamRoot ? new SteamLibrary(steamRoot) : null;
-                _assets = new AssetResolver(GameInfo.Load(gameinfo, root, steam is null ? null : steam.AppFolder));
-                _assetsKey = key;
-            }
-            return _assets;
-        }
+            var steam = SteamRoot() is { } steamRoot ? new SteamLibrary(steamRoot) : null;
+            return GameInfo.Load(gameinfo, root, steam is null ? null : steam.AppFolder);
+        });
     }
 
     private string? _soundScriptsKey;

@@ -87,17 +87,19 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
     [McpServerTool(Name = "check_model_clipping", ReadOnly = true)]
     [Description("Props of the saved Source 1 map that go into brushes or into each other, measured on the model's own triangles (in the first frame of its first sequence, as Hammer draws it) and on its collision model (.phy). Kinds, worst first: buried (the whole model is inside one brush; sunk into several brushes at once it gives a hit for each), through (it comes out on the other side of the brush), sunk (goes in), prop (two props), terrain (it goes into a displacement: normal for rocks and trees, one hit per prop with the deepest place), under (wholly behind a displacement, less than 16 units below its surface: lost in the ground, or it hangs in a room below), collision (only the collision models meet, nothing shows), box (model geometry unreadable: only the boxes overlap). depth = how deep the visible model goes, collisionDepth = the same for its collision model; units. A lamp set 2 units into a wall is normal: judge by kind, depth and place, and look before calling it a mistake. Triggers, clips and other invisible volumes are ignored.")]
     public object CheckModelClipping(string? configName = null,
-        [Description("Ignore anything shallower, in units")] float minDepth = 1, int limit = 50)
+        [Description("Ignore anything shallower, in units")] float minDepth = 1, int limit = 50,
+        [Description("Time budget for checking props, 1..300 seconds after geometry loading. Check incomplete before treating results as exhaustive.")] int timeBudgetSeconds = 45)
     {
         var (path, _) = target.MapSource(false);
         if (path is null || !string.Equals(Path.GetExtension(path), ".vmf", StringComparison.OrdinalIgnoreCase))
             return new { error = "open a saved Source 1 VMF" };
         var selection = gameData.Select(configName);
-        if (selection.Active is null || gameData.Assets(selection.Active) is not {} assets)
+        if (selection.Active is null || gameData.Assets(selection.Active) is not { } assets)
             return new { error = selection.Problem ?? "could not resolve model search paths for this game config" };
         try
         {
-            return ModelClipping.Check(path, assets, Depth(minDepth), Math.Clamp(limit, 1, 1000));
+            return ModelClipping.Check(path, assets, Depth(minDepth), Math.Clamp(limit, 1, 1000),
+                TimeSpan.FromSeconds(Math.Clamp(timeBudgetSeconds, 1, 300)));
         }
         catch (InvalidDataException e)
         {
@@ -158,7 +160,7 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
     [Description("One entity of the SAVED map by id (from list_entities): all keyvalues, its outputs, and outputs of other entities that target it by name.")]
     public object GetEntity(int id, [Description("Read the newest autosave if it is newer than the saved map (Hammer++, stock, Strata); Source 2: forces an autosave first, i.e. reads Hammer's current unsaved state")] bool fromAutosave = false)
     {
-        var (entities, error) = LoadMap(fromAutosave);
+        var (entities, source, error) = LoadMap(fromAutosave);
         if (entities is null)
             return new { error };
         var e = entities.FirstOrDefault(x => x.Id == id);
@@ -166,7 +168,7 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
             return new { error = $"no entity with id {id} in the saved map" };
         return new
         {
-            source = _source,
+            source,
             e.Id,
             className = e.ClassName,
             origin = e.Origin is { } o ? new[] { o.X, o.Y, o.Z } : null,
@@ -180,17 +182,51 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
         };
     }
 
+    [McpServerTool(Name = "get_entities", ReadOnly = true)]
+    [Description("Read 1..1000 entity ids from the SAVED map in one query, preserving request order and reporting missing ids. keys optionally selects keyvalue names (case-insensitive); omitted = all keyvalues. Does not read live editor state.")]
+    public object GetEntities(int[] ids, string[]? keys = null, bool fromAutosave = false)
+    {
+        var (entities, source, error) = LoadMap(fromAutosave);
+        if (entities is null)
+            return new { error };
+        if (ids is null)
+            return new { error = "Supply 1..1000 entity ids." };
+        try
+        {
+            var result = MapEntityBatch.Find(entities, ids, keys);
+            return new
+            {
+                source,
+                entities = result.Entities.Select(e => new
+                {
+                    e.Id,
+                    className = e.ClassName,
+                    origin = e.Origin is { } o ? new[] { o.X, o.Y, o.Z } : null,
+                    center = e.Origin is null && e.BoundsCenter is { } c ? new[] { c.X, c.Y, c.Z } : null,
+                    e.Hidden,
+                    brushEntity = e.HasBrushes,
+                    keyValues = e.KeyValues,
+                }).ToList(),
+                missingIds = result.MissingIds,
+            };
+        }
+        catch (ArgumentException e)
+        {
+            return new { error = e.Message };
+        }
+    }
+
     [McpServerTool(Name = "find_io", ReadOnly = true)]
     [Description("Map logic around a name in the SAVED map: entities with that targetname, their outputs, and every output that targets the name (wildcards like door_* in targets are matched).")]
     public object FindIo(string targetName, [Description("Read the newest autosave if it is newer than the saved map (Hammer++, stock, Strata); Source 2: forces an autosave first, i.e. reads Hammer's current unsaved state")] bool fromAutosave = false)
     {
-        var (entities, error) = LoadMap(fromAutosave);
+        var (entities, source, error) = LoadMap(fromAutosave);
         if (entities is null)
             return new { error };
         var named = entities.Where(e => string.Equals(e.TargetName, targetName, StringComparison.OrdinalIgnoreCase)).ToList();
         return new
         {
-            source = _source,
+            source,
             entities = named.Select(e => new { e.Id, className = e.ClassName, outputs = e.AllOutputs.Select(Format) }),
             targetedBy = Inbound(entities, targetName),
         };
@@ -200,7 +236,7 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
     [Description("Checks the SAVED map against the game's FGD: unknown entity classes, outputs to names that do not exist, output / input names the FGD does not know, keyvalues missing from the FGD. Returns problems grouped by kind (capped by 'limit').")]
     public object ValidateMap(int limit = 50, string? configName = null, bool fromAutosave = false)
     {
-        var (entities, error) = LoadMap(fromAutosave);
+        var (entities, source, error) = LoadMap(fromAutosave);
         if (entities is null)
             return new { error };
         var (fgd, fgdError) = LoadFgd(configName);
@@ -211,7 +247,7 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
         var cap = Math.Clamp(limit, 1, 1000);
         return new
         {
-            source = _source,
+            source,
             entities = entities.Count,
             fgdClasses = fgd.Classes.Count(),
             unknownClasses = new { count = r.UnknownClasses.Count, items = r.UnknownClasses.Take(cap) },
@@ -225,7 +261,7 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
         };
     }
 
-    private static List<object> Inbound(List<VmfEntity> entities, string name) =>
+    private static List<object> Inbound(IReadOnlyList<VmfEntity> entities, string name) =>
         [.. entities.SelectMany(e => e.AllOutputs
                 .Where(c => string.Equals(c.Target, name, StringComparison.OrdinalIgnoreCase)
                             || (c.Target.EndsWith('*') && name.StartsWith(c.Target[..^1], StringComparison.OrdinalIgnoreCase)))
@@ -247,12 +283,10 @@ public sealed class MapTools(HammerTarget target, GameData gameData)
         return (gameData.Fgd(s.Active), null);
     }
 
-    private (List<VmfEntity>? Entities, string? Error) LoadMap(bool fromAutosave = false)
+    private (IReadOnlyList<VmfEntity>? Entities, string Source, string? Error) LoadMap(bool fromAutosave = false)
     {
         var (path, source) = target.MapSource(fromAutosave);
-        _source = source;
-        return path is null ? (null, "no saved map open in the attached Hammer") : (MapEntities.Read(path), null);
+        return path is null ? (null, source, "no saved map open in the attached Hammer")
+            : (SavedMapReadCache.Shared.GetEntities(path, cache: !fromAutosave), source, null);
     }
-
-    private string _source = "";
 }

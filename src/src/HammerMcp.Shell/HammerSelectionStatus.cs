@@ -27,6 +27,17 @@ internal static class HammerSelectionStatus
         }
     }
 
+    // TVM_MAPHTREEITEMTOACCID exposes the standard accessibility child ID without
+    // passing pointers across process boundaries.
+    public static string ChildName(nint control, int childId)
+    {
+        var iid = typeof(IAccessible).GUID;
+        if (childId <= 0 || AccessibleObjectFromWindow(control, ObjIdClient, in iid, out var accessible) != 0 || accessible is null)
+            throw new InvalidOperationException("Hammer did not expose a VisGroup name.");
+        try { return accessible[childId] ?? throw new InvalidOperationException("Unnamed VisGroup item."); }
+        finally { Marshal.ReleaseComObject(accessible); }
+    }
+
     [DllImport("oleacc.dll")]
     private static extern int AccessibleObjectFromWindow(nint window, uint objectId, in Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out IAccessible? accessible);

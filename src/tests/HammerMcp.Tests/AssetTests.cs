@@ -100,6 +100,43 @@ public class AssetTests
     }
 
     [Fact]
+    public void GmodMountConfigAddsLooseEp2ContentAndEveryDirectoryVpk()
+    {
+        var root = Directory.CreateTempSubdirectory("hammermcp-gmod").FullName;
+        try
+        {
+            var game = Directory.CreateDirectory(Path.Combine(root, "garrysmod")).FullName;
+            Directory.CreateDirectory(Path.Combine(game, "cfg"));
+            var ep2 = Directory.CreateDirectory(Path.Combine(root, "ep2")).FullName;
+            Directory.CreateDirectory(Path.Combine(ep2, "models"));
+            File.WriteAllText(Path.Combine(ep2, "models", "tree.mdl"), "tree");
+            File.WriteAllBytes(Path.Combine(ep2, "ep2_misc_dir.vpk"), Vpk(("materials/nature", "ep2ground", "vmt")));
+            File.WriteAllBytes(Path.Combine(ep2, "ep2_textures_dir.vpk"), Vpk(("materials/nature", "ep2ground", "vtf")));
+            var standalone = Path.Combine(root, "standalone_dir.vpk");
+            File.WriteAllBytes(standalone, Vpk(("models", "rock", "mdl")));
+            File.WriteAllText(Path.Combine(game, "gameinfo.txt"), """
+                "GameInfo" { "FileSystem" { "SteamAppId" "4000" "SearchPaths" { "game" "|gameinfo_path|." } } }
+                """);
+            File.WriteAllText(Path.Combine(game, "cfg", "mount.cfg"), $$"""
+                "mountcfg"
+                {
+                    "ep2" "{{ep2.Replace('\\', '/')}}"
+                    "extra" "{{standalone.Replace('\\', '/')}}"
+                    "network" "//server/share"
+                }
+                """);
+            var assets = new AssetResolver(GameInfo.Load(Path.Combine(game, "gameinfo.txt"), root));
+            Assert.True(assets.Exists("models/tree.mdl"));
+            Assert.True(assets.Exists("materials/nature/ep2ground.vmt"));
+            Assert.True(assets.Exists("materials/nature/ep2ground.vtf"));
+            Assert.True(assets.Exists("models/rock.mdl"));
+            Assert.Equal(3, assets.Vpks.Count);
+            Assert.DoesNotContain(assets.Folders, p => p.Contains("server"));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void CollectsMapAssets()
     {
         var path = Path.GetTempFileName();

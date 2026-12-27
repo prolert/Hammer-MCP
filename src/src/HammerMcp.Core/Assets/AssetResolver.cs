@@ -33,6 +33,9 @@ public sealed class AssetResolver
                 Add(location);
             }
         }
+        foreach (var location in info.ConfiguredMounts)
+            Add(location);
+        Problems.AddRange(info.MountProblems);
     }
 
     /// <summary>Folders and VPKs in mount order (e.g. Source 2: game/&lt;mod&gt;, its pak01_dir.vpk, game/core, ...).</summary>
@@ -64,7 +67,7 @@ public sealed class AssetResolver
                 else
                     Problems.Add($"vpk not found: {location}");
             }
-            catch (Exception e) when (e is IOException or InvalidDataException or EndOfStreamException)
+            catch (Exception e) when (e is IOException or InvalidDataException or EndOfStreamException or UnauthorizedAccessException)
             {
                 Problems.Add($"{location}: {e.Message}");
             }

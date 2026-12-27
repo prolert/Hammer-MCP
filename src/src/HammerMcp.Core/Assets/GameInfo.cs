@@ -5,6 +5,9 @@ namespace HammerMcp.Core.Assets;
 /// <summary>A game's or mod's gameinfo.txt: title, app id and the search paths the engine and tools use to find content.</summary>
 public sealed partial record GameInfo(string Path, string? Game, int? SteamAppId, IReadOnlyList<GameInfo.SearchPath> SearchPaths)
 {
+    /// <summary>Additional trusted local folders/packs listed in Garry's Mod cfg/mount.cfg, after normal game search paths.</summary>
+    public IReadOnlyList<string> ConfiguredMounts { get; init; } = [];
+    public IReadOnlyList<string> MountProblems { get; init; } = [];
     /// <summary>One "SearchPaths" line: kinds like "game+mod", the raw value and the resolved file system locations.</summary>
     public sealed record SearchPath(string Kinds, string Value, IReadOnlyList<string> Locations)
     {
@@ -33,7 +36,13 @@ public sealed partial record GameInfo(string Path, string? Game, int? SteamAppId
             paths.Add(new SearchPath(kinds, raw, Resolve(raw, gameDir, engineRoot, appRoot)));
         }
         int? appId = int.TryParse(Child(fs, "SteamAppId")?.ToString(), out var id) ? id : null;
-        return new GameInfo(path, Child(doc.Root, "game")?.ToString(), appId, paths);
+        var mounts = appId == 4000 || System.IO.Path.GetFileName(gameDir).Equals("garrysmod", StringComparison.OrdinalIgnoreCase)
+            ? GmodMounts.Read(gameDir) : new GmodMounts.Result([], []);
+        return new GameInfo(path, Child(doc.Root, "game")?.ToString(), appId, paths)
+        {
+            ConfiguredMounts = mounts.Locations,
+            MountProblems = mounts.Problems,
+        };
     }
 
     /// <summary>

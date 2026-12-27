@@ -22,9 +22,12 @@ public static class HammerMcpHost
         services.AddSingleton(target);
         services.AddSingleton(log);
         services.AddSingleton<EditJournal>();
-        services.AddSingleton<GameData>();
-        services.AddSingleton(_ => HammerRegistry.LoadDefault(options.RegistryPath));
+        var registry = HammerRegistry.LoadDefault(options.RegistryPath);
+        var gameData = new GameData(target, registry);
+        services.AddSingleton(registry);
+        services.AddSingleton(gameData);
         services.AddSingleton<CompileTools>();
+        // Use the instance overload for tools whose state spans MCP requests.
 
         var mcp = services
             .AddMcpServer(mcp =>
@@ -32,6 +35,12 @@ public static class HammerMcpHost
                 mcp.ServerInfo = new() { Name = "hammer-mcp", Version = typeof(HammerMcpHost).Assembly.GetName().Version?.ToString(3) ?? "0" };
                 mcp.ServerInstructions = AgentInstructions.Text;
             })
+            .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, cancellationToken) =>
+            {
+                using var operation = target.BeginOperation();
+                return await next(request, cancellationToken);
+            }))
+            .WithTools(new VisionTools(target))
             .WithTools<StatusTools>()
             .WithTools<LiveTools>()
             .WithTools<MapTools>();
@@ -41,8 +50,8 @@ public static class HammerMcpHost
             mcp.WithTools<EntityTools>().WithTools<MenuTools>().WithTools<RunCompileTools>();
         if (options.AllowsShell)
         {
-            services.AddSingleton<BrushTools>();
-            mcp.WithTools<BrushTools>();
+            var brushes = new BrushTools(target, log);
+            mcp.WithTools(brushes).WithTools(new TerrainTools(target, brushes, registry, gameData, log));
         }
         mcp.WithTools<CompileTools>().WithTools<Source2Tools>();
         return mcp;

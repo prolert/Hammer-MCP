@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.Versioning;
+using HammerMcp.Core.Connection;
 using HammerMcp.Shell;
 using HammerShell.Client;
 
@@ -13,9 +15,18 @@ namespace HammerMcp.Server;
 public sealed class HammerTarget
 {
     private int? _attachedPid;
+    private long? _attachedStartedUtcTicks;
+    private readonly object _attachmentLock = new();
+    private readonly ConnectionEpoch _operations = new();
     private readonly ConcurrentDictionary<nint, (int Pid, string? Path, int Version)> _brushVersions = new();
 
-    public int? AttachedPid => _attachedPid;
+    public int? AttachedPid { get { lock (_attachmentLock) return _attachedPid; } }
+
+    /// <summary>Pin one complete MCP tool call to its original connection, including across awaits.</summary>
+    public IDisposable BeginOperation() => _operations.Begin();
+
+    /// <summary>The CLI waits for in-flight calls to finish before publishing a replacement process.</summary>
+    public int ActiveOperations => _operations.ActiveOperations;
 
     /// <summary>Pause, user requests and recent activity (driven from Hammer's MCP menu through the adapter).</summary>
     public AgentControl Control { get; } = new();
@@ -35,7 +46,7 @@ public sealed class HammerTarget
         };
     }
 
-    /// <summary>Connection to the injected adapter; null where the host has none (the CLI).</summary>
+    /// <summary>Connection to the adapter; null unless the host explicitly enables it.</summary>
     public Adapter.AdapterLink? Adapter { get; set; }
 
     /// <summary>What the agent should ask the user for when nothing is attached (the app and the CLI differ).</summary>
@@ -43,14 +54,24 @@ public sealed class HammerTarget
 
     public void Attach(int pid)
     {
-        _brushVersions.Clear();
-        _attachedPid = pid;
+        lock (_attachmentLock)
+        {
+            _operations.Advance();
+            _brushVersions.Clear();
+            _attachedStartedUtcTicks = StartedUtcTicks(pid);
+            _attachedPid = pid;
+        }
     }
 
     public void Detach()
     {
-        _attachedPid = null;
-        _brushVersions.Clear();
+        lock (_attachmentLock)
+        {
+            _operations.Advance();
+            _attachedPid = null;
+            _attachedStartedUtcTicks = null;
+            _brushVersions.Clear();
+        }
     }
 
     // Hammer increments the in-memory mapversion for Export without updating the open VMF.
@@ -68,8 +89,29 @@ public sealed class HammerTarget
             ? snapshot.Version : null;
 
     /// <summary>Fresh info about the target (windows, open map); null if it is not running.</summary>
-    public HammerProcess? Current() =>
-        _attachedPid is { } pid ? HammerProcess.Refresh(pid) : null;
+    public HammerProcess? Current()
+    {
+        lock (_attachmentLock)
+        {
+            if (!_operations.IsCurrent || _attachedPid is not { } pid
+                || (_attachedStartedUtcTicks is { } started && StartedUtcTicks(pid) != started))
+                return null;
+            return HammerProcess.Refresh(pid);
+        }
+    }
+
+    private static long? StartedUtcTicks(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.StartTime.ToUniversalTime().Ticks;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// The file to read the open map from: the saved .vmf, or - with <paramref name="fromAutosave"/> - Hammer++'s newest

@@ -1,0 +1,74 @@
+# Hammer++ terrain and vision
+
+This fork extends the C# server and CLI on the develop branch. The tray app and CLI expose the same terrain commands in Auto or Shell mode. The clipboard and camera are local to the editor session. Do not share a mutable session with another agent.
+
+## 1. Connect
+
+On Windows, start the CLI on the same desktop as Hammer++. Pass the numeric process ID when more than one editor is running.
+
+```powershell
+hammer-mcp-cli.exe --stdio --pid 1234 --adapter
+hammer-mcp-cli.exe --stdio --auto --adapter
+```
+
+Choose one command. With `--auto` the CLI waits for a single eligible editor, stays attached to that process and follows the same installation after a restart. An explicit PID never follows a recycled process ID. The CLI's optional `--adapter` flag connects the existing native adapter on supported standalone builds. Use the matching native folder from the same upstream build, or build it as documented in the project README. No new native entry points are needed. Omit the adapter for shell-only editing.
+
+Start with `hammer_status`. Check the process ID, family, full VMF path, saved map version, shell channel and live edit permission. Use a disposable document for first use. Never drive dialogs while someone is working in the same editor.
+
+## 2. See the area
+
+- `camera_tour` with `action="baseline"`, a short `id` and 1–6 named views stores the actual camera images. Use `action="compare"` with the same ID in the same server to get paired frames, or `forget` to free them. The tour returns to the original pose. Keep the viewport arrangement and FOV fixed. If a render surface is blank or hidden, use the geometry preview.
+- `hammer_pick` intersects a camera ray with saved brush and displacement triangles. At the center no FOV is needed. Off-center coordinates are normalized to 0..1 and require the actual horizontal FOV and viewport aspect ratio. Props and unsaved geometry are excluded.
+- `selection_inspect` resolves live selected solids to unique saved IDs, face lists and coordinates. Ambiguous selections are reported. Camera and selection features need an adapter with the corresponding capabilities.
+
+## 3. Read once
+
+`terrain_inspect` creates a snapshot and returns a token. The default live export captures unsaved geometry and can briefly open a file dialog. Pass `live=false` for the saved file. Pass `refresh=true` to recapture after editor changes. Filter by side IDs or center and radius. Set `vertices=true` to get world position, base position and alpha. Addresses use zero-based row and column. The response is paged.
+
+`terrain_neighbors` reports adjoining full and partial edges. `terrain_find_gaps` filters by XYZ and optional alpha tolerances. Base-edge matches can be intentional openings. Inspect the location before sewing.
+
+## 4. Stage and review
+
+Use the most recently returned token on every change. Calls can operate on arrays of sides. This example uses illustrative IDs and coordinates. Substitute IDs from the current inspection.
+
+| Call | Arguments |
+| --- | --- |
+| `terrain_inspect` | `{"live":true,"sideIds":[45,52],"vertices":true}` |
+| `terrain_sculpt` | `{"token":"T0","sideIds":[45],"center":[96,96,0],"radius":212,"mode":"raise","amount":95}` |
+| `terrain_paint_alpha` | `{"token":"T1","sideIds":[45],"center":[96,96,0],"radius":212,"alpha":255}` |
+| `terrain_preview` | `{"sideIds":[45,52],"view":"isometric","playerClip":true}` |
+| `terrain_validate` | `{}` |
+| `terrain_apply` | `{"token":"T2","live":true,"allowClipboardOverwrite":true,"openCopy":true}` |
+
+Sculpt modes are raise, lower, smooth and flatten. Falloff choices are smooth, linear, constant and gaussian. Borders are protected by default. Alpha is 0..255. `terrain_set_vertices` accepts exact addresses with XYZ and/or alpha. `terrain_sew` handles reversed edges, mixed powers and partial seams. Limit movement with `maxMove`, optionally set `sewAlpha=true` and choose average, source or target as anchor.
+
+`terrain_conform` projects along a ray onto explicit triangle triples or saved brush, side or prop IDs. Specify the game config when resolving model assets. Check missed vertices and limit the ray depth. `terrain_power` resamples powers 2–4. Unsupported channels, mixed triangle tags and restricted vertex masks block power conversion.
+
+`terrain_history` undoes a staged operation or discards the draft. Up to 16 strokes are kept. Restarting the server loses the draft and camera baselines.
+
+Preview PNGs compare original and proposed surfaces in isometric, perspective, top, front, side, alpha or seams view. The optional PLAYERCLIP overlay comes from the saved VMF. The preview covers up to 256 chosen faces. Validation checks the whole terrain for newly degenerate or inverted triangles and worsened XYZ or alpha seams, including outside neighbors. Inspect the baseline counts separately.
+
+## 5. Apply
+
+The server rechecks the document and surface, round-trips the proposed grids, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Without explicit clipboard consent the result is a separate file. Setting `openCopy=true` opens that file on fallback.
+
+| Mode | Meaning |
+| --- | --- |
+| `live` | Hammer++ pasted verified replacements at original coordinates and removed originals. Use the returned brush and displacement side ID mapping and inspect the new grids. The document remains unsaved. |
+| `copy`, `copy-open` | The full file preserves original IDs. Check the message and use the returned path. A saved-file copy excludes unsaved edits. |
+| `refused` | Resolve stale state or validation issues before applying. |
+| `inspect` | Stop. A paste may have completed. Review the active map, the returned file and Hammer's undo history. Never retry automatically. |
+
+Live editing uses standard editor commands. It replaces the editor clipboard, changes selection and can move the camera. The server attempts to restore the pose with a connected camera adapter. It checks positions, alpha, IDs, UV axes, other metadata and references before deleting originals. Only isolated visible world solids are eligible, up to 64 per call. Split batches by manual VisGroup. Grouped solids, referenced faces and ambiguous membership use the separate-file path. Each paste, group assignment and deletion can add separate undo entries. Live replacement is not atomic. Keep a backup. Save only with the map owner's authorization.
+
+## 6. Verify
+
+Run the optional stdio lifecycle check on a saved test map using .NET 10. Supply the real CLI path, process ID, VMF path and one displacement side ID. It stages an in-memory edit, checks token rejection, then undoes and discards the draft.
+
+```powershell
+dotnet run --file src/tests/TerrainSmoke.cs -- C:\tools\hammer-mcp-cli.exe 1234 C:\maps\scratch.vmf 45
+```
+
+After an authorized save, compare `hammer_status`, `map_summary`, a fresh terrain inspection and the compiled map. Reacquire side IDs after each live application. The saved-read cache uses file length and timestamps. Autosave reads bypass it. `get_entities` accepts up to 1000 IDs and optional key names. Model searches include supported local Garry's Mod mounts. For `check_model_clipping`, check the `incomplete` field and adjust `timeBudgetSeconds` for large maps.
+
+Run `dotnet build HammerMcp.sln` and `dotnet test --solution HammerMcp.sln` from `src`. For an editor smoke test, open a saved disposable two-tile VMF, inspect it once and execute the sequence above over one stdio session. Confirm a stale token is rejected. Perturb one shared vertex, confirm validation fails, then sew both sides with alpha enabled and verify both saved coordinates and the compiled boundary. Repeat with a named VisGroup and with clipboard permission disabled.

@@ -10,7 +10,7 @@ namespace HammerMcp.Shell;
 
 /// <summary>Stock Source 1 Hammer UI. Every command is addressed to the attached editor, not keyboard focus.</summary>
 [SupportedOSPlatform("windows")]
-public sealed class HammerBrushWindow
+public sealed partial class HammerBrushWindow
 {
     private const int Export = 32900, Transform = 113, Delete = 32858;
     private const int Accept = 1, Cancel = 2, MoveRadio = 1194, ScaleRadio = 1259;
@@ -221,7 +221,7 @@ public sealed class HammerBrushWindow
         EnsureReady();
     }
 
-    private void Dialog(int command, string title, Action<nint> fill, uint timeoutMs = CommandTimeoutMs)
+    private void Dialog(int command, string title, Action<nint> fill, uint timeoutMs = CommandTimeoutMs, bool opensDocument = false)
     {
         EnsureReady();
         // Keep the original command in flight while we fill its modal dialog. Its return is the
@@ -233,6 +233,7 @@ public sealed class HammerBrushWindow
         WaitUntil(() => (dialog = OwnedDialog()) != 0 || dispatch.IsCompleted);
         if (dialog == 0)
             throw new InvalidOperationException($"Hammer did not open {title}. Check that the requested operation is available.");
+        if (opensDocument && WindowText(dialog) == "Открытие") title = "Открытие";
         if (!WindowText(dialog).Equals(title, StringComparison.OrdinalIgnoreCase) ||
             !ClassIs(dialog, "#32770"))
             throw new InvalidOperationException(CloseUnexpected(dialog, title, dispatch));
@@ -243,7 +244,7 @@ public sealed class HammerBrushWindow
             Control(dialog, Accept, "Button");
             if (!NativeMethods.PostMessage(dialog, WmCommand, Accept, 0) || !dispatch.GetAwaiter().GetResult())
                 throw new InvalidOperationException($"Hammer did not finish {title}. Check for an open dialog.");
-            EnsureReady();
+            if (!opensDocument) EnsureReady();
         }
         finally
         {

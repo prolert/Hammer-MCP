@@ -4,6 +4,8 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
+**Возможности форка** · [Дисплейсменты, ускорение чтения карты и камера Hammer++](docs/terrain-vision.md). Основа — ветка `develop`. Для камеры включи `--adapter`.
+
 <p align="center">
   <b>ИИ-агент видит и правит карты в Valve Hammer Editor — вживую.</b><br>
   <a href="https://modelcontextprotocol.io">MCP</a>-сервер для Hammer (Source 1), <a href="https://github.com/ficool2/HammerPlusPlus-Website">Hammer++</a> и родственных редакторов.
