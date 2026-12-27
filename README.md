@@ -4,6 +4,10 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
+**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.2) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.2/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.2/samples/terrain-lab.vmf)
+
+This fork adds 3D inspection, terrain brushes, PLAYERCLIP generation and route checks. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
+
 <p align="center">
   <b>Let AI agents see and edit maps in Valve Hammer Editor — live.</b><br>
   An <a href="https://modelcontextprotocol.io">MCP</a> server for Hammer (Source 1), <a href="https://github.com/ficool2/HammerPlusPlus-Website">Hammer++</a> and friends.

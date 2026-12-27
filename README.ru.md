@@ -4,6 +4,10 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
+**Terrain & Vision для Source 1** · [Скачать для Windows x64 или x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.2) · [Инструкция на русском](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.2/docs/mappers.md#ru) · [Учебная VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.2/samples/terrain-lab.vmf)
+
+В форке доступны 3D-просмотр, кисти для рельефа, генерация PLAYERCLIP и проверка маршрута. Начните с сохранённой карты через `--vmf` или подключите Hammer++. Исходники предварительной сборки находятся в ветке [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
+
 <p align="center">
   <b>ИИ-агент видит и правит карты в Valve Hammer Editor — вживую.</b><br>
   <a href="https://modelcontextprotocol.io">MCP</a>-сервер для Hammer (Source 1), <a href="https://github.com/ficool2/HammerPlusPlus-Website">Hammer++</a> и родственных редакторов.
