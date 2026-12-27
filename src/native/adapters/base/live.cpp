@@ -301,12 +301,16 @@ std::string ArrayKeyValues(uptr obj) {
 std::string Item(uptr obj) {
     uptr vt = Ptr(obj);
     if (g_source) {
+        int id = 0;
+        std::string identity;
+        if ((vt == Rva("entity.vtable") || vt == Rva("solid.vtable")) && Has("object.id") &&
+            Rd(obj + Num("object.id"), id) && id > 0) identity = ",\"id\":" + std::to_string(id);
         if (vt == Rva("entity.vtable"))
-            return "{\"kind\":\"entity\",\"className\":\"" + Esc(EntityClass(obj)) + "\",\"origin\":" + Vec(obj + Num("object.origin")) +
+            return "{\"kind\":\"entity\"" + identity + ",\"className\":\"" + Esc(EntityClass(obj)) + "\",\"origin\":" + Vec(obj + Num("object.origin")) +
                    Bounds(obj) + ",\"keyValues\":" +
                    (Has("entity.keyValueCount") ? ArrayKeyValues(obj) : SourceKeyValues(obj + Num("entity.keyValues"))) + "}";
         if (vt == Rva("solid.vtable")) {
-            std::string s = "{\"kind\":\"solid\"" + Bounds(obj);
+            std::string s = "{\"kind\":\"solid\"" + identity + Bounds(obj);
             uptr parent = Ptr(obj + Num("object.parent"));
             if (parent && Ptr(parent) == Rva("entity.vtable")) s += ",\"entity\":\"" + Esc(EntityClass(parent)) + "\"";
             return s + FaceTextures(obj) + "}";

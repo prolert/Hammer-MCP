@@ -9,6 +9,9 @@ struct Request {
     std::string document, revision, patch;
     bool edit = false;
     int boostSeconds = -1;
+    bool scene = false;
+    std::string sceneRevision;
+    int brushId = 0;
 };
 // Called by the adapter on its existing UI timer, pause, disconnect and uninstall.
 void Tick(HWND frame, bool stop = false);

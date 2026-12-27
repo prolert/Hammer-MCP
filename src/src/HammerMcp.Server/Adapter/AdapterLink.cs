@@ -151,6 +151,19 @@ public sealed class AdapterLink
     public bool CanUseTerrain => Mode == McpMode.Auto && Hello is { TerrainProtocol: 1, Build: TerrainLive.PaintBuild } hello &&
         hello.Pid == target.AttachedPid && hello.EditorSha256 == "6ea1d26b7f27ed90a91b98df76f9ff04a0d9fcdbef2a77c012bfc1af9de1d095";
 
+    public bool CanUseScene => CanUseTerrain && Hello?.SceneProtocol == 1;
+    internal Task<JsonObject> SceneAsync(nint document, string? revision, string? sceneRevision, int brushId = 0)
+    {
+        if (!CanUseScene || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Live scene access requires a matching active Hammer++ adapter in Auto mode.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = "scene_read", ["brushId"] = brushId,
+            ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["revision"] = revision ?? "", ["sceneRevision"] = sceneRevision ?? ""
+        }, CancellationToken.None);
+    }
+
     internal Task<JsonObject> TerrainAsync(nint document, string? revision, string? patch = null, int boostSeconds = -1)
     {
         if (!CanUseTerrain || target.Control.Paused || document == 0)
@@ -181,7 +194,7 @@ public sealed class AdapterLink
             throw new InvalidOperationException("the adapter is not connected (Advanced mode: Connect adapter)");
         if (!CanReadLive)
             throw new InvalidOperationException($"live reading is not known for build {c.Hello.Build} yet");
-        return await c.RequestAsync(command, TimeSpan.FromSeconds((string?)command["cmd"] == "terrain_edit" ? 12 : 5), cancel);
+        return await c.RequestAsync(command, TimeSpan.FromSeconds((string?)command["cmd"] is "terrain_edit" or "scene_read" ? 12 : 5), cancel);
     }
 
     private void OnSelectionSent(JsonObject selection)

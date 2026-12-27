@@ -6,6 +6,12 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 5
+
+- Added `scene_live` and `scene_watch` to inspect unsaved geometry and entity data on supported Hammer++ adapters.
+- Added live camera views, matching selection IDs, layered ray hits and up to 128 pixel samples in one call. Unchanged scene records stay in the adapter and server caches.
+- Accelerated native grid reads, single-brush face queries and 3D clipping. The native smoke test now checks the rendered surface through Undo and Redo.
+
 ### Terrain & Vision Preview 4
 
 - Paint visible world displacements in place with one Hammer Undo on the tested Hammer++ 8873 x64 build. Read changed grids through the optional adapter in Auto mode.

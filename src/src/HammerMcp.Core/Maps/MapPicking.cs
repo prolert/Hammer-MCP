@@ -60,31 +60,102 @@ public sealed class MapPicking
                 for (var i = 0; i < body.Faces.Length; i++)
                     if (body.Faces[i].Length >= 3)
                         faces.Add(new(brush.Faces[i].Id, brush.Faces[i].Material, false, body.Faces[i]));
-            var solid = new Solid(brush, min, max, faces);
-            solids.Add(solid);
-            foreach (var face in faces)
-            {
-                if (face.Displacement)
-                    for (var i = 0; i + 2 < face.Vertices.Length; i += 3)
-                        Add(face.Vertices[i], face.Vertices[i + 1], face.Vertices[i + 2], i / 3);
-                else
-                    for (var i = 1; i + 1 < face.Vertices.Length; i++)
-                        Add(face.Vertices[0], face.Vertices[i], face.Vertices[i + 1], i - 1);
-
-                void Add(Vector3 a, Vector3 b, Vector3 c, int index)
-                {
-                    // ConvexSolid polygons are clockwise; displacement tessellation reverses that winding.
-                    var normal = face.Displacement ? Vector3.Cross(b - a, c - a) : Vector3.Cross(c - a, b - a);
-                    if (Finite(normal) && normal.LengthSquared() > 1e-10f)
-                        triangles.Add(new(solid, face, a, b, c, Vector3.Normalize(normal), index));
-                }
-            }
+            AddSolid(solids, triangles, brush, faces, min, max);
         }
         return new(solids, triangles, skipped);
     }
 
+    /// <summary>Pick current editor polygons and displacement sheets without rebuilding a saved support hull.</summary>
+    public static MapPicking FromLive(LiveScene scene, NativeTerrain terrain, bool includeHidden = false)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(terrain);
+        var sides = scene.Brushes.Values.SelectMany(b => b.Faces.Select(f => (Brush: b.Id, Face: f)))
+            .ToDictionary(f => f.Face.Id);
+        // A mixed scene must describe the same document. Never attach a grid to a
+        // recycled side ID or silently omit a missing displacement.
+        foreach (var grid in terrain.Faces.Values)
+            if (!sides.TryGetValue(grid.SideId, out var owner) || owner.Brush != grid.BrushId || !owner.Face.HasDisplacement)
+                throw new InvalidDataException("Live scene and terrain ownership differ. Refresh both frames.");
+        foreach (var (brush, face) in sides.Values)
+            if (face.HasDisplacement && (!terrain.Faces.TryGetValue(face.Id, out var grid) || grid.BrushId != brush))
+                throw new InvalidDataException("Live scene is missing a matching terrain grid. Refresh both frames.");
+
+        var solids = new List<Solid>();
+        var triangles = new List<Triangle>();
+        foreach (var brush in scene.Brushes.Values)
+        {
+            if (!includeHidden && (brush.Hidden || brush.EntityId is int owner && scene.Entities[owner].Hidden)) continue;
+            var faces = new List<Face>();
+            if (brush.Faces.Any(f => f.HasDisplacement))
+            {
+                foreach (var source in brush.Faces.Where(f => f.HasDisplacement))
+                {
+                    if (!includeHidden && !terrain.Visible(source.Id)) continue;
+                    var grid = terrain.Faces[source.Id];
+                    var mesh = SceneGeometry.GridVertices(grid);
+                    faces.Add(new(source.Id, grid.Material, true, mesh));
+                }
+            }
+            else
+                foreach (var source in brush.Faces)
+                {
+                    if (!scene.Polygons.TryGetValue(source.Id, out var polygon) || polygon.Length < 3 || polygon.Any(p => !Finite(p)))
+                        throw new InvalidDataException("Missing or invalid live face polygon.");
+                    faces.Add(new(source.Id, source.Material, false, polygon));
+                }
+            if (faces.Count == 0) continue;
+            var lower = new Vector3(float.PositiveInfinity);
+            var upper = new Vector3(float.NegativeInfinity);
+            foreach (var face in faces)
+                foreach (var p in face.Vertices)
+                {
+                    lower = Vector3.Min(lower, p);
+                    upper = Vector3.Max(upper, p);
+                }
+            AddSolid(solids, triangles, brush, faces, lower, upper);
+        }
+        return new(solids, triangles, 0);
+    }
+
+    private static void AddSolid(List<Solid> solids, List<Triangle> triangles, VmfBrush brush,
+        List<Face> faces, Vector3 min, Vector3 max)
+    {
+        var solid = new Solid(brush, min, max, faces);
+        solids.Add(solid);
+        foreach (var face in faces)
+        {
+            if (face.Displacement)
+                for (var i = 0; i + 2 < face.Vertices.Length; i += 3)
+                    Add(face.Vertices[i], face.Vertices[i + 1], face.Vertices[i + 2], i / 3);
+            else
+                for (var i = 1; i + 1 < face.Vertices.Length; i++)
+                    Add(face.Vertices[0], face.Vertices[i], face.Vertices[i + 1], i - 1);
+
+            void Add(Vector3 a, Vector3 b, Vector3 c, int index)
+            {
+                // ConvexSolid polygons are clockwise; displacement tessellation reverses that winding.
+                var normal = face.Displacement ? Vector3.Cross(b - a, c - a) : Vector3.Cross(c - a, b - a);
+                if (Finite(normal) && normal.LengthSquared() > 1e-10f)
+                    triangles.Add(new(solid, face, a, b, c, Vector3.Normalize(normal), index));
+            }
+        }
+    }
+
     /// <summary>Nearest double-sided surface hit; directions need not be normalized. Distances are Hammer units.</summary>
-    public Hit? Pick(Vector3 origin, Vector3 direction, float maxDistance = 32768, int? excludeSideId = null)
+    public Hit? Pick(Vector3 origin, Vector3 direction, float maxDistance = 32768, int? excludeSideId = null) =>
+        Cast(origin, direction, maxDistance, excludeSideId, null, 1);
+
+    /// <summary>One nearest intersection per side, ordered front to back. Preserve the single-ray tie break.</summary>
+    public IReadOnlyList<Hit> PickLayers(Vector3 origin, Vector3 direction, float maxDistance = 32768, int layers = 8)
+    {
+        if (layers is < 1 or > 32) throw new ArgumentOutOfRangeException(nameof(layers));
+        var hits = new List<Hit>(layers);
+        Cast(origin, direction, maxDistance, null, hits, layers);
+        return hits;
+    }
+
+    private Hit? Cast(Vector3 origin, Vector3 direction, float maxDistance, int? excludeSideId, List<Hit>? hits, int layers)
     {
         if (!Finite(origin) || !Finite(direction) || !float.IsFinite(direction.LengthSquared()) || direction.LengthSquared() < 1e-10f)
             throw new ArgumentException("The ray requires a finite origin and nonzero finite direction.");
@@ -111,13 +182,26 @@ public sealed class MapPicking
             if (v < -1e-5f || u + v > 1.00001f)
                 continue;
             var distance = Vector3.Dot(edge2, q) * inverse;
-            if (distance < .001f || distance > (nearest?.Distance ?? maxDistance))
+            var cutoff = hits == null ? nearest?.Distance ?? maxDistance :
+                hits.Count == layers ? hits[^1].Distance : maxDistance;
+            if (distance < .001f || distance > cutoff)
                 continue;
-            nearest = new(t.Solid.Brush.Id, t.Face.SideId, t.Solid.Brush.EntityId, t.Solid.Brush.ClassName,
+            var hit = new Hit(t.Solid.Brush.Id, t.Face.SideId, t.Solid.Brush.EntityId, t.Solid.Brush.ClassName,
                 t.Face.Material, t.Face.Displacement, origin + direction * distance, t.Normal, distance, t.Index,
                 t.Face.Displacement ? [t.A, t.B, t.C] : null, new(1 - u - v, u, v));
+            if (hits == null) { nearest = hit; continue; }
+            int existing = hits.FindIndex(h => h.SideId == hit.SideId);
+            if (existing >= 0)
+            {
+                if (hits[existing].Distance < distance) continue;
+                hits.RemoveAt(existing);
+            }
+            if (hits.Count == layers) hits.RemoveAt(layers - 1);
+            int i = 0;
+            while (i < hits.Count && hits[i].Distance < distance) ++i;
+            hits.Insert(i, hit);
         }
-        return nearest;
+        return hits is { Count: > 0 } ? hits[0] : nearest;
     }
 
     /// <summary>Source camera axes: +Z up, right = forward cross +Z. FOV is horizontal, x/y are 0..1 with y down.</summary>

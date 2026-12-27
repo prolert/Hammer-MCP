@@ -105,27 +105,54 @@ public static class SceneRenderer
         var ids = Enumerable.Repeat(-1, colors.Length).ToArray();
         var source = triangles.ToArray();
         var selected = view.HighlightIds.ToHashSet();
+        var materialColors = new Dictionary<string, uint>(StringComparer.Ordinal);
         var planes = Planes(camera);
         var light = Vector3.Normalize(new Vector3(-.4f, -.6f, 1));
+        // Clipping a convex triangle adds at most one vertex per plane. There
+        // are at most twelve planes, including the optional world bounds.
+        Span<Vector3> first = stackalloc Vector3[16];
+        Span<Vector3> second = stackalloc Vector3[16];
         for (var index = 0; index < source.Length; index++)
         {
             if ((index & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
             var triangle = source[index];
             if (!Finite(triangle.A) || !Finite(triangle.B) || !Finite(triangle.C)) throw new ArgumentException("Scene vertices must be finite.");
+            bool outside = false, crossing = false;
+            foreach (var plane in planes)
+            {
+                float da = Vector3.Dot(plane.Normal, triangle.A) + plane.Offset,
+                    db = Vector3.Dot(plane.Normal, triangle.B) + plane.Offset,
+                    dc = Vector3.Dot(plane.Normal, triangle.C) + plane.Offset;
+                if (da < 0 && db < 0 && dc < 0) { outside = true; break; }
+                crossing |= !(da >= 0 && db >= 0 && dc >= 0);
+            }
+            if (outside) continue;
             var normal = Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A);
             if (normal.LengthSquared() < 1e-10f || !float.IsFinite(normal.LengthSquared()) || !Finite(normal)) continue;
+            var polygon = first;
+            var scratch = second;
+            polygon[0] = triangle.A; polygon[1] = triangle.B; polygon[2] = triangle.C;
+            int count = 3;
+            if (crossing)
+                foreach (var plane in planes)
+                {
+                    int clipped = Clip(polygon[..count], scratch, plane);
+                    if (clipped < 0) continue;
+                    var previous = polygon;
+                    polygon = scratch;
+                    scratch = previous;
+                    count = clipped;
+                    if (count < 3) break;
+                }
+            if (count < 3) continue;
             normal = Vector3.Normalize(normal);
             var faceNormal = Vector3.Dot(normal, view.Eye - triangle.A) < 0 ? -normal : normal;
             var shade = .28f + .72f * MathF.Max(0, Vector3.Dot(faceNormal, light));
             var highlighted = selected.Contains(triangle.SolidId) || selected.Contains(triangle.SideId) ||
                 triangle.EntityId is { } entity && selected.Contains(entity);
-            List<Vector3> polygon = [triangle.A, triangle.B, triangle.C];
-            foreach (var plane in planes)
-            {
-                polygon = Clip(polygon, plane);
-                if (polygon.Count < 3) break;
-            }
-            for (var fan = 1; fan + 1 < polygon.Count; fan++)
+            if (!materialColors.TryGetValue(triangle.Material, out var materialColor))
+                materialColors[triangle.Material] = materialColor = MaterialColor(triangle.Material);
+            for (var fan = 1; fan + 1 < count; fan++)
                 DrawTriangle(camera.Project(polygon[0]), camera.Project(polygon[fan]), camera.Project(polygon[fan + 1]));
 
             void DrawTriangle(Vector3 p, Vector3 q, Vector3 r)
@@ -145,7 +172,7 @@ public static class SceneRenderer
                         var z = 1 / (u / p.Z + v / q.Z + w / r.Z);
                         var pixel = y * view.Width + x;
                         if (!float.IsFinite(z) || z >= depth[pixel]) continue;
-                        var color = MaterialColor(triangle.Material);
+                        var color = materialColor;
                         if (triangle.Texture is { } texture)
                         {
                             var world = camera.World(x + .5f, y + .5f, z);
@@ -207,19 +234,29 @@ public static class SceneRenderer
         if (v.ClipMax is { } hi) { normals.Add((-Vector3.UnitX, hi.X)); normals.Add((-Vector3.UnitY, hi.Y)); normals.Add((-Vector3.UnitZ, hi.Z)); }
         return normals.Select(p => new Plane(p.N, p.D)).ToArray();
     }
-    private static List<Vector3> Clip(List<Vector3> polygon, Plane plane)
+    // -1 preserves the input span when no vertex needs clipping. Fully
+    // outside polygons return before generating any intersections.
+    private static int Clip(ReadOnlySpan<Vector3> polygon, Span<Vector3> result, Plane plane)
     {
-        if (polygon.Count == 0 || polygon.All(p => Vector3.Dot(plane.Normal, p) + plane.Offset >= 0)) return polygon;
-        var result = new List<Vector3>();
+        bool inside = true, outside = true;
+        foreach (var point in polygon)
+        {
+            var distance = Vector3.Dot(plane.Normal, point) + plane.Offset;
+            inside &= distance >= 0;
+            outside &= distance < 0;
+        }
+        if (inside) return -1;
+        if (outside) return 0;
+        int count = 0;
         var previous = polygon[^1]; var a = Vector3.Dot(plane.Normal, previous) + plane.Offset;
         foreach (var point in polygon)
         {
             var b = Vector3.Dot(plane.Normal, point) + plane.Offset;
-            if (a < 0 != b < 0) result.Add(Vector3.Lerp(previous, point, a / (a - b)));
-            if (b >= 0) result.Add(point);
+            if (a < 0 != b < 0) result[count++] = Vector3.Lerp(previous, point, a / (a - b));
+            if (b >= 0) result[count++] = point;
             (previous, a) = (point, b);
         }
-        return result;
+        return count;
     }
     private static float Edge(Vector3 a, Vector3 b, float x, float y) => (x - a.X) * (b.Y - a.Y) - (y - a.Y) * (b.X - a.X);
     internal static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);

@@ -6,7 +6,7 @@
 
 **Terrain & Vision для Source 1** · [Скачать сборку Windows](https://github.com/prolert/Hammer-MCP/releases) · [Быстрый старт на русском](docs/mappers.md#ru) · [Учебная VMF](samples/terrain-lab.vmf)
 
-Редактируйте рельеф, осматривайте сцену в 3D и проверяйте маршрут игрока на своих картах. Запустите CLI с `--vmf` без редактора или подключите Hammer++. В [Hammer++ 8873 x64](docs/terrain-vision.md#5-apply) можно править несколько сеток с одним Ctrl+Z и сохранением ID, даже когда окно свёрнуто. Этот форк основан на [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).
+Редактируйте рельеф, осматривайте сцену в 3D и проверяйте маршрут игрока на своих картах. Запустите CLI с `--vmf` без редактора или подключите Hammer++. В [Hammer++ 8873 x64](docs/terrain-vision.md#5-apply) можно править несколько сеток с одним Ctrl+Z и сохранением ID, даже когда окно свёрнуто. [Инструменты сцены](docs/mappers.md#ru) учитывают несохранённые изменения, определяют ID выделения и проверяют до 128 пикселей одного кадра. Этот форк основан на [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).
 
 <p align="center">
   <b>ИИ-агент видит и правит карты в Valve Hammer Editor — вживую.</b><br>

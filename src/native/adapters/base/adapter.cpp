@@ -944,7 +944,7 @@ std::string Hello() {
     return std::string("{\"type\":\"hello\",\"adapter\":\"") + kAdapterId + "\",\"version\":\"" HMCP_NATIVE_VERSION "\",\"pid\":" +
            std::to_string(GetCurrentProcessId()) + ",\"build\":\"" + g_build + "\",\"support\":\"" + g_support +
            "\",\"editorSha256\":\"" + g_sha + "\"" +
-           (terrain::Supported(g_build, g_sha) ? ",\"terrainProtocol\":1}" : "}");
+           (terrain::Supported(g_build, g_sha) ? ",\"terrainProtocol\":1,\"sceneProtocol\":1}" : "}");
 }
 
 bool WriteAll(HANDLE pipe, const std::string& line) {
@@ -1027,12 +1027,12 @@ bool HandleLine(HANDLE pipe, const std::string& msg) {
         }
         PostUi(WM_HMCP_PENDING);
     } else if (cmd == "get_selection" || cmd == "get_camera" || cmd == "set_camera" ||
-               cmd == "terrain_read" || cmd == "terrain_edit") {
+               cmd == "terrain_read" || cmd == "terrain_edit" || cmd == "scene_read") {
         // read on Hammer's UI thread (the editor changes these structures there); a busy UI = no answer in time
         auto r = std::make_shared<LiveRequest>();
         r->camera = cmd == "get_camera";
         r->id = JStr(msg, "id");
-        if (cmd == "terrain_read" || cmd == "terrain_edit") {
+        if (cmd == "terrain_read" || cmd == "terrain_edit" || cmd == "scene_read") {
             bool enabled;
             {
                 std::lock_guard l(g_lock);
@@ -1044,7 +1044,9 @@ bool HandleLine(HANDLE pipe, const std::string& msg) {
                 return false;
             }
             r->grid = std::make_unique<terrain::Request>(JStr(msg, "document"), JStr(msg, "revision"),
-                JStr(msg, "patch"), cmd == "terrain_edit", static_cast<int>(JInt(msg, "boostSeconds", -1)));
+                JStr(msg, "patch"), cmd == "terrain_edit", static_cast<int>(JInt(msg, "boostSeconds", -1)),
+                cmd == "scene_read", JStr(msg, "sceneRevision"),
+                cmd == "scene_read" ? static_cast<int>(JInt(msg, "brushId", 0)) : 0);
         }
         if (cmd == "set_camera") {
             float* v = r->view;
@@ -1057,7 +1059,7 @@ bool HandleLine(HANDLE pipe, const std::string& msg) {
         DWORD_PTR done = 0;
         // A large paste of native paint values can spend several seconds in
         // Hammer's history and surface updates. Leave headroom for the pipe reply.
-        const UINT timeout = r->grid && r->grid->edit ? 10000 : 3000;
+        const UINT timeout = r->grid && (r->grid->edit || r->grid->scene) ? 10000 : 3000;
         bool ok = g_hwnd && SendMessageTimeoutW(g_hwnd, WM_HMCP_LIVE, 0, key, SMTO_NORMAL, timeout, &done) && done;
         { std::lock_guard l(g_liveLock); g_live.erase(key); }
         int waiting = 0;

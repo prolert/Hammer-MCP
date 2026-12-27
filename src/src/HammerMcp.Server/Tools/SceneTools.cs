@@ -17,16 +17,19 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
 {
     private readonly object _sceneGate = new();
     private readonly SavedMapPickingCache _sceneCache = new();
-    private sealed record LastScene(string Id, string Binding, SavedMapPickingCache.Entry Source, SceneFrame Frame, NativeTerrain? Live);
+    private sealed record LastScene(string Id, string Binding, string Path, SavedMapPickingCache.Entry? Source, SceneFrame Frame, NativeTerrain? Live, string? WorldRevision);
     private LastScene? _lastScene;
+    // Keep at most one immutable base mesh. The picker changes with document,
+    // revision or visibility. Overlays, model geometry and textures are per view.
+    private (MapPicking Picker, IReadOnlyList<SceneTriangle> Mesh)? _mesh;
 
     [McpServerTool(Name = "scene_render", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("Render the saved VMF as a colored 3D PNG entirely in software, without Hammer or desktop capture. eye and target are world [x,y,z]; fov is horizontal degrees. Returns renderId for scene_pick and exact depth/ID buffers. Uses real brush/displacement triangles and directional lighting. Optional clipMin/clipMax are world AABB slices (open cuts without caps), highlightIds match brush/side/entity IDs; seams show matching displacement boundaries cyan and gaps red. Models and Source textures are loaded through available game assets, otherwise deterministic colors and warnings. Set liveTerrain=true for native unsaved grids in Hammer++ Auto mode. Other solids, props and UV axes come from the saved file. No baked lighting, shaders, sky or transparent material simulation. Only the latest successful frame remains pickable.")]
-    public CallToolResult Render(float[] eye, float[] target, int width = 960, int height = 640,
+    [Description("Render a software 3D PNG without screen capture. Supply eye and target as world [x,y,z] or omit both with liveScene=true to read the current editor camera without moving it. Horizontal FOV and image aspect come from the request and may differ from the viewport. Returns renderId for scene_pick and exact depth/ID buffers. Uses real brush/displacement triangles and directional lighting. Optional clipMin/clipMax are world AABB slices (open cuts without caps), highlightIds match brush/side/entity IDs; seams show matching displacement boundaries cyan and gaps red. Models and Source textures are loaded through available game assets, otherwise deterministic colors and warnings. Set liveScene=true to render unsaved brush polygons, UVs, displacement grids and prop placements on supported Hammer++ Auto adapters. liveTerrain=true alone overlays unsaved grids on saved geometry. No baked lighting, shaders, sky or transparent material simulation. Only the latest successful frame remains pickable.")]
+    public CallToolResult Render(float[]? eye = null, float[]? target = null, int width = 960, int height = 640,
         float fov = 75, float near = 1, float far = 65536, bool includeHidden = false,
         int[]? highlightIds = null, bool seams = false, float[]? clipMin = null, float[]? clipMax = null,
         string? configName = null, bool models = true, bool textures = true, float[]? up = null,
-        bool liveTerrain = false, CancellationToken cancellationToken = default)
+        bool liveTerrain = false, bool liveScene = false, CancellationToken cancellationToken = default)
     {
         lock (_sceneGate)
         {
@@ -37,11 +40,21 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
                     throw new ArgumentException("Scene dimensions must be 128..2048 with at most 2.1 million pixels.");
                 if (highlightIds is { Length: > 8192 }) throw new ArgumentException("Highlight at most 8192 IDs.");
                 var (path, binding) = SceneSource();
-                var saved = _sceneCache.Get(path, binding, includeHidden);
-                var live = liveTerrain ? ReadSurface(path) : null;
-                var triangles = SceneGeometry.FromPicker(saved.Picker, live, includeHidden).ToList();
+                bool editorCamera = eye == null && target == null && liveScene;
+                if (editorCamera) (eye, target) = CameraView(cancellationToken);
+                if (eye == null || target == null)
+                    throw new ArgumentException("Supply both eye and target or omit both for the editor camera with liveScene=true.");
+                var world = liveScene ? ReadWorld(path) : null;
+                var saved = world == null ? _sceneCache.Get(path, binding, includeHidden) : null;
+                var live = world?.Grids ?? (liveTerrain ? ReadSurface(path) : null);
+                var picker = world != null ? terrain!.LivePicker(world, includeHidden) : saved!.Picker;
+                var overlay = world == null ? live : null;
+                var mesh = overlay == null && _mesh is { } cached && ReferenceEquals(cached.Picker, picker)
+                    ? cached.Mesh : SceneGeometry.FromPicker(picker, overlay, includeHidden);
+                _mesh = overlay == null ? (picker, mesh) : null;
+                var triangles = mesh.ToList();
                 var warnings = new List<string>();
-                if (saved.Picker.SkippedSolids > 0) warnings.Add($"Skipped {saved.Picker.SkippedSolids} invalid or ambiguous saved solids.");
+                if (picker.SkippedSolids > 0) warnings.Add($"Skipped {picker.SkippedSolids} invalid or ambiguous solids.");
                 AssetResolver? assets = null;
                 if (models || textures)
                 {
@@ -56,7 +69,8 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
                 var modelTriangles = 0;
                 if (models)
                 {
-                    var props = SceneAssets.Models(path, assets);
+                    var props = world == null ? SceneAssets.Models(path, assets, includeHidden: includeHidden) :
+                        SceneAssets.Models(world.Scene.Entities.Values.ToArray(), assets, includeHidden: includeHidden);
                     triangles.AddRange(props.Triangles);
                     modelTriangles = props.Triangles.Count;
                     warnings.AddRange(props.Warnings);
@@ -107,19 +121,19 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
                     ClipMax = clipMax is null ? null : SceneVector(clipMax),
                 };
                 var frame = SceneRenderer.Render(triangles, view, lines, cancellationToken);
-                _sceneCache.EnsureCurrent(saved);
+                if (saved != null) _sceneCache.EnsureCurrent(saved);
                 if (SceneSource() != (path, binding)) throw new InvalidOperationException("The selected saved map changed while rendering.");
                 var id = Guid.NewGuid().ToString("N");
-                _lastScene = new(id, binding, saved, frame, live);
+                _lastScene = new(id, binding, path, saved, frame, live, world?.Revision);
                 return new()
                 {
                     Content =
                     [
                         new TextContentBlock { Text = JsonSerializer.Serialize(new
                         {
-                            ok = true, renderId = id, path, source = live == null ? "saved VMF" : "native grids + saved scene",
-                            nativeRevision = live?.Revision, savedMapVersion = saved.MapVersion,
-                            width, height, eye, target, horizontalFov = fov, near, far, triangles = triangles.Count,
+                            ok = true, renderId = id, path, source = world != null ? "native scene" : live == null ? "saved VMF" : "native grids + saved scene",
+                            nativeRevision = live?.Revision, sceneRevision = world?.Revision, savedMapVersion = saved?.MapVersion ?? world?.SavedVersion,
+                            width, height, eye, target, editorCamera, horizontalFov = fov, near, far, triangles = triangles.Count,
                             modelTriangles, loadedTextures, seams, clipMin, clipMax,
                             warnings = warnings.Distinct().Take(50).ToArray(),
                             note = "Software geometry preview; cut surfaces are uncapped. Pick integer pixel coordinates in this original image using renderId.",
@@ -133,8 +147,8 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
     }
 
     [McpServerTool(Name = "scene_pick", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("Read the exact visible object and depth at integer pixel x,y of the latest scene_render PNG (origin top-left). Requires its renderId; rendered image coordinates remain valid if chat resized the preview only after converting back to original width/height. With liveTerrain, checks the grid revision again and returns nearest live vertex candidates on the visible side. Returns brush/side/entity IDs, material, XYZ, outward triangle normal, camera-forward depth and eye distance. Background returns hit=null. Refuses old render IDs, changed saved files or a different selected map. No editor actions or raycast against a different state.")]
-    public object Pick(string renderId, int x, int y)
+    [Description("Read the visible object and depth at integer pixel x,y of the latest scene_render PNG (origin top-left). For up to 128 samples pass pixels=[[x,y],...] and omit x and y. One revision check covers the entire request. Requires its renderId; rendered image coordinates remain valid if chat resized the preview only after converting back to original width/height. With liveTerrain, checks the grid revision again and returns nearest live vertex candidates on the visible side. Returns brush/side/entity IDs, material, XYZ, outward triangle normal, camera-forward depth and eye distance. Background returns hit=null. Refuses old render IDs, changed saved files or a different selected map. No editor actions or raycast against a different state.")]
+    public object Pick(string renderId, int? x = null, int? y = null, int[][]? pixels = null)
     {
         lock (_sceneGate)
         {
@@ -142,44 +156,56 @@ public sealed partial class SceneTools(HammerTarget target, GameData data, Terra
             {
                 var last = _lastScene ?? throw new InvalidOperationException("Call scene_render first.");
                 if (last.Id != renderId) throw new InvalidOperationException("This renderId is not the latest frame; render again.");
+                bool Valid(int? px, int? py) => px is >= 0 && py is >= 0 && px < last.Frame.Width && py < last.Frame.Height;
+                if (pixels == null ? !Valid(x, y) : x != null || y != null || pixels.Length is < 1 or > 128 ||
+                    pixels.Any(p => p is not { Length: 2 } || !Valid(p[0], p[1])))
+                    throw new ArgumentException("Supply an in-bounds x,y or 1..128 in-bounds pixel pairs.");
                 var (path, binding) = SceneSource();
-                if (binding != last.Binding || !string.Equals(path, last.Source.Path,
+                if (binding != last.Binding || !string.Equals(path, last.Path,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     throw new InvalidOperationException("The selected map changed after rendering.");
-                _sceneCache.EnsureCurrent(last.Source);
-                if (last.Live != null && ReadSurface(path).Revision != last.Live.Revision)
+                if (last.Source != null) _sceneCache.EnsureCurrent(last.Source);
+                if (last.WorldRevision != null && ReadWorld(path).Revision != last.WorldRevision)
+                    throw new InvalidOperationException("The live scene changed. Render again before picking.");
+                if (last.WorldRevision == null && last.Live != null && ReadSurface(path).Revision != last.Live.Revision)
                     throw new InvalidOperationException("The live terrain changed. Render again before picking.");
-                var hit = last.Frame.Pick(x, y);
-                var vertices = hit is { Displacement: true } && last.Live?.Faces.TryGetValue(hit.SideId, out var face) == true
-                    ? TerrainPicking.Nearest([face], hit.Position, float.MaxValue) : null;
-                return new
+                object? At(int px, int py)
                 {
-                    ok = true,
-                    renderId,
-                    x,
-                    y,
-                    width = last.Frame.Width,
-                    height = last.Frame.Height,
-                    hit = hit is null ? null : new
+                    var hit = last.Frame.Pick(px, py);
+                    if (hit == null) return null;
+                    var vertices = hit.Displacement && last.Live?.Faces.TryGetValue(hit.SideId, out var face) == true
+                        ? TerrainPicking.Nearest([face], hit.Position, float.MaxValue) : null;
+                    return new
                     {
-                        hit.SolidId,
-                        hit.SideId,
-                        hit.EntityId,
-                        hit.Material,
-                        hit.Displacement,
-                        hit.Depth,
-                        hit.Distance,
-                        position = SceneCoordinates(hit.Position),
-                        normal = SceneCoordinates(hit.Normal),
-                        hit.TriangleIndex,
+                        hit.SolidId, hit.SideId, hit.EntityId, hit.Material, hit.Displacement, hit.Depth, hit.Distance,
+                        position = SceneCoordinates(hit.Position), normal = SceneCoordinates(hit.Normal), hit.TriangleIndex,
                         vertex = vertices?.Count == 1 ? vertices[0] : null,
                         vertexCandidates = vertices?.Take(8).ToArray(),
-                    }
-                };
+                    };
+                }
+                int width = last.Frame.Width, height = last.Frame.Height;
+                if (pixels != null)
+                    return new { ok = true, renderId, width, height,
+                        samples = pixels.Select(p => new { x = p[0], y = p[1], hit = At(p[0], p[1]) }).ToArray() };
+                return new { ok = true, renderId, x, y, width, height, hit = At(x!.Value, y!.Value) };
             }
             catch (Exception e) when (SceneError(e)) { return new { ok = false, error = e.Message }; }
         }
     }
+
+    private (float[] Eye, float[] Target) CameraView(CancellationToken cancellationToken)
+    {
+        if (target.Adapter is not { Connected: true, CanUseScene: true, CanReadCamera: true } adapter)
+            throw new InvalidOperationException("The selected adapter cannot read the active 3D camera.");
+        var answer = adapter.ReadLiveAsync("get_camera", cancellationToken).GetAwaiter().GetResult();
+        VisionTools.CheckAnswer(answer);
+        var position = VisionTools.Vector(answer, "position");
+        var forward = MapPicking.ScreenDirection(VisionTools.Vector(answer, "forward"), .5f, .5f, 90, 1);
+        return (SceneCoordinates(position), SceneCoordinates(position + forward * 256));
+    }
+
+    private WorldRead ReadWorld(string path) => terrain?.ReadWorld(path) ??
+        throw new InvalidOperationException("Use an active native Hammer++ scene adapter in Auto mode.");
 
     private NativeTerrain ReadSurface(string path) => terrain?.LiveSurface(path) ??
         throw new InvalidOperationException("Live terrain requires an attached native Hammer++ adapter in Auto mode.");

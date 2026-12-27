@@ -53,6 +53,11 @@ public static class HammerMcpHost
         mcp.WithTools(new MapMemoryTools(target) { AllowWrites = options.AllowsShell });
         var brushes = new BrushTools(target, log);
         var terrain = new TerrainTools(target, brushes, registry, gameData, log);
+        if (options.AllowsShell && target.SavedVmf == null)
+        {
+            brushes.SceneReader = terrain;
+            mcp.WithTools(new LiveSceneTools(terrain));
+        }
         var scene = new SceneTools(target, gameData, options.AllowsShell ? terrain : null);
         mcp.WithTools(scene).WithTools(new SceneReviewTools(target, gameData, scene))
             .WithTools(new PlayerRouteTools(target));
@@ -92,7 +97,7 @@ public static class HammerMcpHost
             return mcp.WithTools(fileTools);
         }
 
-        mcp.WithTools(new VisionTools(target))
+        mcp.WithTools(new VisionTools(target, options.AllowsShell ? terrain : null))
             .WithTools<StatusTools>()
             .WithTools<LiveTools>()
             .WithTools<MapTools>();

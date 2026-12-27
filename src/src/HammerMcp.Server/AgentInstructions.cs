@@ -26,7 +26,12 @@ internal static class AgentInstructions
           or terrain_continuous_smooth for multi-vertex edits. Keep the latest token.
         - Check processId, family, openMap, savedMapVersion, shellChannel and liveEdits. If multiple editors are open,
           explicitly target one PID. Saved reads are cached. Use get_entities for batches of up to 1000 IDs.
-        - camera_tour records and compares fixed views. hammer_pick and selection_inspect resolve saved geometry.
+        - When hammer_status.adapter.liveScene is true, use scene_live with center/radius, IDs, material or className
+          for unsaved scene data and scene_watch for changes. For a fast background view call scene_render
+          with liveScene=true, models=false, textures=false. Omit eye and target to read the current camera.
+          Use scene_pick with pixels for multiple samples, hammer_pick(liveScene=true) for overlapping layers,
+          and selection_inspect(liveScene=true) for selected object IDs. Re-render when the revision changes.
+        - camera_tour records and compares fixed views. Without liveScene the geometry tools use saved data.
           Do not infer unsaved IDs from a screenshot. For blank frames use terrain_preview and verify actual grids.
         - Check hammer_status first. If adapter.nativeTerrain is true, use terrain_live for unsaved grids.
           Keep the latest token. For requested edits on nativeEditable faces use terrain_commit_batch or stage
@@ -36,7 +41,7 @@ internal static class AgentInstructions
           to see new grids over saved solids. Use scene_pick or terrain_pick_vertex for exact vertex addresses.
           On mode=inspect stop and review the editor. Never retry a write with an uncertain result.
         - When minimized keep Hammer in the background. Do not request UI dialogs, clipboard actions, camera
-          movement or exports. Use native terrain or the saved document. Never restore the window for these tools.
+          movement or exports. Use native terrain, live scene reads or the saved document. Never restore the window for these tools.
           For a short series of native edits in a minimized editor, terrain_live(boostSeconds=5) can temporarily
           increase the update rate without focus. The editor may use more CPU/GPU until it expires.
         - Otherwise use terrain_inspect. Check source and copyOnly. Use live=false for the saved VMF.

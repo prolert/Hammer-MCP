@@ -12,12 +12,13 @@ namespace HammerMcp.Server.Tools;
 public sealed class BrushTools(HammerTarget target, ActivityLog log)
 {
     internal object DocumentGate { get; } = new();
+    internal TerrainTools? SceneReader { get; set; }
     private object _gate => DocumentGate;
 
     [McpServerTool(Name = "list_live_brushes", ReadOnly = false, Destructive = false, Idempotent = true)]
-    [Description("List brush IDs, materials and plane-point bounds from the open Source 1 Hammer map, including unsaved edits. Use a unique visible ID with move_brush, scale_brush or delete_brush. Uses Hammer's VMF Export to a temporary file: it does not save or reload the open map, but it drives Hammer's Export dialog (Hammer is busy meanwhile, a big map takes longer) and may change the folder Hammer's file dialogs open in.")]
+    [Description("List brush IDs, materials and plane-point bounds from the open Source 1 Hammer map, including unsaved edits. Use a unique visible ID with move_brush, scale_brush or delete_brush. Uses native scene data without dialogs if hammer_status.adapter.liveScene. Pass native=false for the legacy temporary VMF export, or true to forbid fallback.")]
     public LiveBrushList ListLiveBrushes(int offset = 0, int limit = 100,
-        [Description("Case-insensitive material substring (optional).")] string? material = null)
+        [Description("Case-insensitive material substring (optional).")] string? material = null, bool? native = null)
     {
         if (offset < 0 || limit is < 1 or > 500)
             return new(false, "offset must be non-negative and limit must be between 1 and 500", 0, []);
@@ -25,11 +26,12 @@ public sealed class BrushTools(HammerTarget target, ActivityLog log)
         {
             try
             {
-                var editor = Open();
-                var map = Snapshot(editor);
-                var page = new List<LiveBrushInfo>(Math.Min(limit, map.Brushes.Count));
+                bool direct = native ?? target.Adapter?.CanUseScene == true;
+                var all = direct ? NativeBrushes().Values : Snapshot(Open()).Brushes;
+                var map = all as IReadOnlyCollection<VmfBrush> ?? all.ToArray();
+                var page = new List<LiveBrushInfo>(Math.Min(limit, map.Count));
                 int matches = 0;
-                foreach (var brush in map.Brushes)
+                foreach (var brush in map)
                 {
                     if (!string.IsNullOrEmpty(material) &&
                         !brush.Faces.Any(face => face.Material.Contains(material, StringComparison.OrdinalIgnoreCase)))
@@ -40,7 +42,7 @@ public sealed class BrushTools(HammerTarget target, ActivityLog log)
                         brush.PlanePointMax, brush.Faces.Select(face => face.Material)
                             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()));
                 }
-                return new(true, "live VMF snapshot (unsaved changes included)", matches, page);
+                return new(true, direct ? "native scene (unsaved changes included)" : "live VMF snapshot (unsaved changes included)", matches, page);
             }
             catch (Exception ex) when (IsEditorError(ex))
             {
@@ -50,13 +52,16 @@ public sealed class BrushTools(HammerTarget target, ActivityLog log)
     }
 
     [McpServerTool(Name = "get_live_brush_faces", ReadOnly = false, Destructive = false, Idempotent = true)]
-    [Description("Read face planes, materials and VMF uaxis/vaxis (direction, shift and scale for each axis) of one live brush. Find a neighboring brush with list_live_brushes and choose a touching coplanar face with the same material as a UV reference. This tool does not apply textures. Like list_live_brushes it drives Hammer's VMF Export dialog to a temporary file; the open map is not changed.")]
-    public LiveBrushFaces GetLiveBrushFaces(int brushId)
+    [Description("Read face planes, materials and VMF uaxis/vaxis (direction, shift and scale for each axis) of one live brush. Find a neighboring brush with list_live_brushes and choose a touching coplanar face with the same material as a UV reference. This tool does not apply textures. Uses live scene data on the supported adapter. Set native=true to require the adapter or false to explicitly use a temporary VMF export.")]
+    public LiveBrushFaces GetLiveBrushFaces(int brushId, bool? native = null)
     {
         lock (_gate)
         {
             try
             {
+                bool direct = native ?? target.Adapter?.CanUseScene == true;
+                if (direct) return new(true, "Native scene face mapping",
+                    SceneReader?.ReadBrushFaces(brushId) ?? throw new InvalidOperationException("No native scene reader attached."));
                 var brush = Snapshot(Open()).FindUnique(brushId);
                 return brush is { Hidden: false }
                     ? new(true, "Live VMF face mapping", brush.Faces)
@@ -531,6 +536,9 @@ public sealed class BrushTools(HammerTarget target, ActivityLog log)
         log.Write($"brush: {message}");
         return new(false, message);
     }
+
+    private IReadOnlyDictionary<int, VmfBrush> NativeBrushes() =>
+        SceneReader?.ReadWorld().Scene.Brushes ?? throw new InvalidOperationException("No native scene reader attached.");
 
     private static bool IsEditorError(Exception ex) => ex is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException;
 

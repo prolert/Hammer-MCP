@@ -15,7 +15,7 @@ namespace HammerMcp.Server.Tools;
 /// <summary>Explicit repeatable inspection cameras and saved-map geometry under the live camera/selection.</summary>
 [McpServerToolType]
 [SupportedOSPlatform("windows")]
-public sealed class VisionTools(HammerTarget target)
+public sealed class VisionTools(HammerTarget target, TerrainTools? terrain = null)
 {
     private sealed record Binding(int Pid, long StartedUtcTicks, nint Document, string Path);
     private sealed record Frame(CameraTourPlan.View View, float? Fov, IReadOnlyList<ImageContentBlock> Images);
@@ -178,9 +178,9 @@ public sealed class VisionTools(HammerTarget target)
     }
 
     [McpServerTool(Name = "hammer_pick", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Identify the saved VMF solid/side or displacement triangle under the live 3D camera ray. Default is the exact center ray. Optional screenX/screenY are normalized 0..1, left-to-right and top-to-bottom; off-center picking requires explicit horizontalFov in degrees and aspectRatio of the rendered scene (exclude viewport title/borders). Uses actual displaced triangles, never the displacement support hull. Returns hit coordinates, outward normal, solid/side/entity IDs, material, and terrain triangle/barycentric coordinates. Reads SAVED geometry only; unsaved edits, props, hidden visgroups, render filters and editor selection rules are not reflected. Does not select or modify anything. Needs a connected camera-readable adapter.")]
+    [Description("Identify the solid/side or displacement triangle under the live 3D camera ray. Default is the exact center ray. Optional screenX/screenY are normalized 0..1, left-to-right and top-to-bottom; off-center picking requires explicit horizontalFov in degrees and aspectRatio of the rendered scene (exclude viewport title/borders). Uses actual displaced triangles, never the displacement support hull. Returns hit coordinates, outward normal, solid/side/entity IDs, material, and terrain triangle/barycentric coordinates. Set liveScene=true for unsaved brush and displacement geometry with the scene adapter. Default reads saved geometry. layers=1..32 returns distinct sides front to back, including tool brushes. Check coincident layers before editing. Props and rendering filters are excluded from this raycast. Does not select or modify anything. Needs a connected camera-readable adapter.")]
     public async Task<object> PickAsync(float screenX = .5f, float screenY = .5f, float? horizontalFov = null,
-        float? aspectRatio = null, float maxDistance = 32768, bool includeHidden = false,
+        float? aspectRatio = null, float maxDistance = 32768, bool includeHidden = false, bool liveScene = false, int layers = 8,
         CancellationToken cancellationToken = default)
     {
         try
@@ -195,18 +195,30 @@ public sealed class VisionTools(HammerTarget target)
             CheckAnswer(camera);
             var origin = Vector(camera, "position");
             var direction = MapPicking.ScreenDirection(Vector(camera, "forward"), screenX, screenY, horizontalFov ?? 90, aspectRatio ?? 1);
-            var saved = _picking.Get(binding.Path, PickingBinding(binding), includeHidden);
-            var picker = saved.Picker;
-            var hit = picker.Pick(origin, direction, maxDistance);
-            _picking.EnsureCurrent(saved);
+            var world = liveScene ? terrain?.ReadWorld(binding.Path) ??
+                throw new InvalidOperationException("Native live scene access unavailable.") : null;
+            var saved = world == null ? _picking.Get(binding.Path, PickingBinding(binding), includeHidden) : null;
+            var picker = world == null ? saved!.Picker : terrain!.LivePicker(world, includeHidden);
+            var surfaces = picker.PickLayers(origin, direction, maxDistance, layers);
+            var hit = surfaces.FirstOrDefault();
+            if (saved != null) _picking.EnsureCurrent(saved);
             EnsureBound(binding);
+            var vertices = hit is { Displacement: true } && world != null &&
+                world.Grids.Faces.TryGetValue(hit.SideId, out var surface)
+                ? TerrainPicking.Nearest([surface], hit.Position, float.MaxValue) : null;
             return new
             {
                 path = binding.Path,
-                savedMapVersion = saved.MapVersion,
-                source = "saved VMF; unsaved changes and props are excluded",
+                savedMapVersion = saved?.MapVersion ?? world?.SavedVersion,
+                sceneRevision = world?.Revision,
+                source = world != null ? "native brush and terrain geometry" : "saved VMF; unsaved changes and props are excluded",
                 ray = new { origin = Coordinates(origin), direction = Coordinates(direction), screenX, screenY, horizontalFov, aspectRatio },
                 skippedInvalidSolids = picker.SkippedSolids,
+                layers = surfaces.Select(h => new
+                {
+                    h.SolidId, h.SideId, h.EntityId, h.Material, h.Displacement, h.Distance,
+                    position = Coordinates(h.Position), coincidentWithFirst = h != hit && h.Distance - hit!.Distance <= .03125f
+                }),
                 hit = hit is null ? null : new
                 {
                     hit.SolidId,
@@ -219,6 +231,7 @@ public sealed class VisionTools(HammerTarget target)
                     position = Coordinates(hit.Position),
                     normal = Coordinates(hit.Normal),
                     hit.TriangleIndex,
+                    vertexCandidates = vertices,
                     triangle = hit.Triangle?.Select(Coordinates),
                     barycentric = Coordinates(hit.Barycentric),
                 },
@@ -231,8 +244,8 @@ public sealed class VisionTools(HammerTarget target)
     }
 
     [McpServerTool(Name = "selection_inspect", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Resolve the current live adapter solid selection against saved VMF geometry and return verified solid IDs, side IDs, materials, bounds and coordinates. Uses full bounds, face count, textures and owner class when exposed. A match is accepted only when unique; coincident duplicates, unsaved geometry and unsupported selection kinds are reported as unresolved. Does not change selection or export/save the map. Displacement coordinates are triangle meshes (bounded response); these are saved geometry, not an unsaved-state guarantee.")]
-    public async Task<object> SelectionAsync([Description("Maximum saved triangles/face vertices returned per selected solid, 0-256.")] int maxVertices = 64,
+    [Description("Resolve the current live adapter solid selection against saved VMF geometry and return verified solid IDs, side IDs, materials, bounds and coordinates. Uses full bounds, face count, textures and owner class when exposed. A match is accepted only when unique; coincident duplicates, unsaved geometry and unsupported selection kinds are reported as unresolved. Does not change selection or export/save the map. Displacement coordinates are triangle meshes (bounded response); set liveScene=true for unsaved geometry and exact selected brush or entity IDs with a capable adapter.")]
+    public async Task<object> SelectionAsync([Description("Maximum triangles/face vertices returned per selected solid, 0-256.")] int maxVertices = 64, bool liveScene = false,
         CancellationToken cancellationToken = default)
     {
         try
@@ -248,17 +261,32 @@ public sealed class VisionTools(HammerTarget target)
                 return new { error = "Adapter did not return a selection items array." };
             if (items.Count > 64)
                 return new { error = "Selection inspection is bounded to 64 objects; narrow the current selection." };
-            var saved = _picking.Get(binding.Path, PickingBinding(binding), includeHidden: true);
-            var picker = saved.Picker;
+            var world = liveScene ? terrain?.ReadWorld(binding.Path) ??
+                throw new InvalidOperationException("Native live scene access unavailable.") : null;
+            var saved = world == null ? _picking.Get(binding.Path, PickingBinding(binding), includeHidden: true) : null;
+            var picker = world == null ? saved!.Picker : terrain!.LivePicker(world, includeHidden: true);
             var result = new List<object>();
             foreach (var item in items.OfType<JsonObject>())
             {
-                if ((string?)item["kind"] != "solid")
+                int? id = world != null ? (int?)item["id"] : null;
+                if ((string?)item["kind"] == "entity" && id.HasValue && world != null &&
+                    world.Scene.Entities.TryGetValue(id.Value, out var entity) &&
+                    string.Equals(entity.ClassName, (string?)item["className"], StringComparison.OrdinalIgnoreCase) &&
+                    entity.Origin is { } position && Vector3.Distance(position, Vector(item, "origin")) <= .01f)
                 {
-                    result.Add(new { resolved = false, kind = (string?)item["kind"], reason = "Only saved solid geometry can be resolved; use hammer_selection for other live objects." });
+                    result.Add(new { resolved = true, kind = "entity", entityId = id.Value,
+                        entity.ClassName, entity.TargetName, entity.HasBrushes, origin = Coordinates(position) });
                     continue;
                 }
-                var candidates = picker.MatchBounds(Vector(item, "mins"), Vector(item, "maxs")).AsEnumerable();
+                if ((string?)item["kind"] != "solid")
+                {
+                    result.Add(new { resolved = false, kind = (string?)item["kind"], reason = "Cannot confirm this selection. Use hammer_selection for live details." });
+                    continue;
+                }
+                // Displacement bounds describe the support brush in the
+                // selection and the open sheet in the renderer.
+                var candidates = id.HasValue ? picker.Solids.Where(s => s.Brush.Id == id.Value) :
+                    picker.MatchBounds(Vector(item, "mins"), Vector(item, "maxs")).AsEnumerable();
                 if (item["faces"] is JsonValue count && count.TryGetValue<int>(out var faceCount))
                     candidates = candidates.Where(s => s.Brush.Faces.Length == faceCount);
                 if (item["entity"] is JsonValue owner && owner.TryGetValue<string>(out var className))
@@ -276,7 +304,7 @@ public sealed class VisionTools(HammerTarget target)
                         resolved = false,
                         kind = "solid",
                         candidateCount = matches.Length,
-                        reason = matches.Length == 0 ? "No exact saved geometry match; save and retry if appropriate." : "Ambiguous saved bounds/materials; no ID is selected or guessed."
+                        reason = matches.Length == 0 ? "No exact geometry match." : "Ambiguous bounds/materials. No ID selected."
                     });
                     continue;
                 }
@@ -300,6 +328,7 @@ public sealed class VisionTools(HammerTarget target)
                 result.Add(new
                 {
                     resolved = true,
+                    kind = "solid",
                     solidId = solid.Brush.Id,
                     solid.Brush.EntityId,
                     solid.Brush.ClassName,
@@ -308,13 +337,21 @@ public sealed class VisionTools(HammerTarget target)
                     faces
                 });
             }
-            _picking.EnsureCurrent(saved);
+            if (world != null)
+            {
+                var confirm = await adapter.ReadLiveAsync("get_selection", cancellationToken);
+                CheckAnswer(confirm);
+                if (!JsonNode.DeepEquals(items, confirm["items"]))
+                    return new { error = "Selection changed while reading the scene. Inspect again." };
+            }
+            if (saved != null) _picking.EnsureCurrent(saved);
             EnsureBound(binding);
             return new
             {
                 path = binding.Path,
-                savedMapVersion = saved.MapVersion,
-                source = "saved VMF matched to live selection",
+                savedMapVersion = saved?.MapVersion ?? world?.SavedVersion,
+                sceneRevision = world?.Revision,
+                source = world != null ? "native scene matched to live selection" : "saved VMF matched to live selection",
                 items = result,
                 truncatedLiveSelection = live["count"]?.GetValue<int>() > items.Count
             };
@@ -346,7 +383,7 @@ public sealed class VisionTools(HammerTarget target)
     private static string PickingBinding(Binding binding) =>
         FormattableString.Invariant($"{binding.Pid}:{binding.StartedUtcTicks}:{binding.Document}");
 
-    private static Vector3 Vector(JsonObject data, string key)
+    internal static Vector3 Vector(JsonObject data, string key)
     {
         if (data[key] is not JsonArray { Count: 3 } array)
             throw new InvalidOperationException($"The adapter did not expose a valid {key} vector.");
@@ -367,7 +404,7 @@ public sealed class VisionTools(HammerTarget target)
         return x.Length >= 24 && y.Length >= 24 && x.Slice(16, 8).SequenceEqual(y.Slice(16, 8));
     }
 
-    private static void CheckAnswer(JsonObject answer)
+    internal static void CheckAnswer(JsonObject answer)
     {
         if ((string?)answer["type"] == "error")
             throw new InvalidOperationException((string?)answer["message"] ?? "The adapter could not complete the request.");

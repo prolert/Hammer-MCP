@@ -58,6 +58,15 @@ try
         XYZ(Vertex(before, 52, 4, 4)["position"]).SequenceEqual([544f, 96f, 0f]),
         "The displacement IDs or coordinates do not match samples/terrain-lab.vmf.");
 
+    var sceneBefore = await SceneSnapshot();
+    string sceneRevision = (string)sceneBefore["revision"]!;
+    var idle = await WatchScene(sceneRevision, changed: false);
+    sceneRevision = (string)idle["revision"]!;
+    var leftBefore = await RenderTile(45);
+    var rightBefore = await RenderTile(52);
+    Require(Math.Abs(leftBefore.Height) < .02f && Math.Abs(rightBefore.Height) < .02f,
+        "The live scene does not show both original flat displacement surfaces.");
+
     string originalToken = (string)before["token"]!;
     var invalid = await Call("terrain_commit_batch", new
     {
@@ -95,6 +104,15 @@ try
     Require(SameGrids(expected, after) && (string?)after["token"] == (string?)edit["token"] &&
         (string?)after["token"] != originalToken, "The native result differs from the planned XYZ and alpha grids.");
 
+    // Watch before picking. Picking refreshes the native scene to reject an obsolete frame.
+    var watchedEdit = await WatchScene(sceneRevision, changed: true);
+    sceneRevision = (string)watchedEdit["revision"]!;
+    await StaleScenePick(rightBefore.RenderId);
+    var leftAfter = await RenderTile(45);
+    var rightAfter = await RenderTile(52);
+    Require(leftAfter.Height > 8 && rightAfter.Height < -4,
+        "The unsaved XYZ edits on both tiles are missing from the live scene depth buffer.");
+
     Refused(await Call("terrain_commit_batch", new
     {
         token = originalToken,
@@ -104,8 +122,27 @@ try
 
     // Each command is posted once. Only read-only snapshots are polled while the UI processes it.
     await HistoryStep("undo", before);
+    var watchedUndo = await WatchScene(sceneRevision, changed: true);
+    sceneRevision = (string)watchedUndo["revision"]!;
+    await StaleScenePick(rightAfter.RenderId);
+    var leftUndo = await RenderTile(45);
+    var rightUndo = await RenderTile(52);
+    Require(Math.Abs(leftUndo.Height - leftBefore.Height) < .02f && Math.Abs(rightUndo.Height - rightBefore.Height) < .02f,
+        "One Undo did not restore both live scene surfaces.");
     await HistoryStep("redo", after);
+    var watchedRedo = await WatchScene(sceneRevision, changed: true);
+    sceneRevision = (string)watchedRedo["revision"]!;
+    var leftRedo = await RenderTile(45);
+    var rightRedo = await RenderTile(52);
+    Require(Math.Abs(leftRedo.Height - leftAfter.Height) < .02f && Math.Abs(rightRedo.Height - rightAfter.Height) < .02f,
+        "Redo did not restore both edited live scene surfaces.");
     await HistoryStep("undo", before);
+    var watchedFinal = await WatchScene(sceneRevision, changed: true);
+    await WatchScene((string)watchedFinal["revision"]!, changed: false);
+    var finalLeft = await RenderTile(45);
+    var finalRight = await RenderTile(52);
+    Require(Math.Abs(finalLeft.Height) < .02f && Math.Abs(finalRight.Height) < .02f,
+        "The final live scene does not match the original flat lab.");
     var profile = await Call("terrain_profile", new { });
     Require(profile["operations"]?["VMF export"] == null &&
         (int?)profile["operations"]?["Native transaction"]?["calls"] == 1,
@@ -118,7 +155,7 @@ try
     byte[] finalSample = await File.ReadAllBytesAsync(sample);
     Require(sourceBytes.AsSpan().SequenceEqual(finalCopy) && sourceBytes.AsSpan().SequenceEqual(finalSample),
         "A source or fixture file changed on disk.");
-    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, one Undo, Redo, Undo and zero VMF exports. No map saved.");
+    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, live scene/depth/picking/watch, obsolete pixel rejection, one Undo, Redo, Undo and zero VMF exports. No map saved.");
 }
 finally
 {
@@ -178,6 +215,7 @@ async Task<JsonNode> CheckedStatus()
     Require((bool?)status["running"] == true && (int?)status["processId"] == pid && (string?)status["family"] == "hammerplusplus" &&
         (bool?)status["shellChannel"] == true && (bool?)status["liveEdits"] == true && status["savedMapVersion"] != null &&
         SamePath((string?)status["openMap"], copy) && (bool?)status["adapter"]?["nativeTerrain"] == true &&
+        (bool?)status["adapter"]?["liveScene"] == true &&
         (bool?)status["agentPaused"] != true, "Wrong editor, document, adapter or mode. No test edit is permitted.");
     return status;
 }
@@ -187,6 +225,67 @@ async Task<JsonNode> Snapshot()
     Require((bool?)snapshot["ok"] == true && (string?)snapshot["source"] == "native grids" &&
         SamePath((string?)snapshot["path"], copy), "Native snapshot unavailable. " + snapshot.ToJsonString());
     return snapshot;
+}
+async Task<JsonNode> SceneSnapshot()
+{
+    var scene = await Call("scene_live", new { });
+    Require((bool?)scene["ok"] == true && (string?)scene["source"] == "native scene" &&
+        SamePath((string?)scene["path"], copy) && !string.IsNullOrEmpty((string?)scene["revision"]) &&
+        (int?)scene["counts"]?["brushes"] == 8 && (int?)scene["counts"]?["entities"] == 3 &&
+        (int?)scene["counts"]?["displacements"] == 2,
+        "The live scene is not the expected two-tile lab. " + scene.ToJsonString());
+    var nearby = await Call("scene_live", new { center = new[] { 96, 96, 0 }, radius = 16 });
+    Require((bool?)nearby["ok"] == true && (string?)nearby["revision"] == (string?)scene["revision"] &&
+        (int?)nearby["matchedBrushes"] == 1 && (int?)nearby["brushes"]?[0]?["id"] == 44 &&
+        (int?)nearby["matchedEntities"] == 0, "Neighborhood query returned the wrong geometry.");
+    return scene;
+}
+async Task<JsonNode> WatchScene(string revision, bool changed)
+{
+    var watch = await Call("scene_watch", new { revision, timeoutMs = 0 });
+    Require((bool?)watch["ok"] == true && (bool?)watch["changed"] == changed && (int?)watch["reads"] == 1 &&
+        !string.IsNullOrEmpty((string?)watch["revision"]) &&
+        ((string?)watch["revision"] != revision) == changed &&
+        (int?)watch["entities"]?["count"] == 0 && (bool?)watch["sides"]?["truncated"] == false &&
+        watch["sides"]!["ids"]!.AsArray().Select(v => (int)v!).SequenceEqual(changed ? [45, 52] : Array.Empty<int>()) &&
+        (changed || (int?)watch["brushes"]?["count"] == 0),
+        "Scene monitoring reported unexpected changes. " + watch.ToJsonString());
+    return watch;
+}
+async Task<(string RenderId, float Height)> RenderTile(int side)
+{
+    int x = side == 45 ? 96 : 544;
+    var frame = await Call("scene_render", new
+    {
+        eye = new[] { x, 96, 256 }, target = new[] { x, 96, 0 }, up = new[] { 0, 1, 0 },
+        width = 256, height = 256, liveScene = true, models = false, textures = false,
+    });
+    Require((bool?)frame["ok"] == true && (string?)frame["source"] == "native scene" &&
+        SamePath((string?)frame["path"], copy) && !string.IsNullOrEmpty((string?)frame["sceneRevision"]),
+        "Rendering did not use the active native scene. " + frame.ToJsonString());
+    string renderId = (string)frame["renderId"]!;
+    var pick = await Call("scene_pick", new { renderId, x = 128, y = 128 });
+    Require((bool?)pick["ok"] == true && (bool?)pick["hit"]?["displacement"] == true &&
+        (int?)pick["hit"]?["sideId"] == side && (int?)pick["hit"]?["solidId"] == (side == 45 ? 44 : 51) &&
+        pick["hit"]?["position"] is JsonArray { Count: 3 } &&
+        pick["hit"]?["vertexCandidates"] is JsonArray { Count: > 0 },
+        "The live pixel did not resolve to the expected displacement and current grid. " + pick.ToJsonString());
+    var batch = await Call("scene_pick", new { renderId, pixels = new[] { new[] { 128, 128 }, new[] { 130, 128 } } });
+    Require((bool?)batch["ok"] == true && batch["samples"] is JsonArray { Count: 2 } &&
+        JsonNode.DeepEquals(pick["hit"], batch["samples"]?[0]?["hit"]) &&
+        (int?)batch["samples"]?[1]?["hit"]?["sideId"] == side, "Bulk pixel query diverged from the depth buffer.");
+    var invalid = await Call("scene_pick", new { renderId, pixels = new[] { new[] { 128, 128 }, new[] { 256, 128 } } });
+    Require((bool?)invalid["ok"] == false, "A partial out-of-bounds query succeeded.");
+    float z = (float)pick["hit"]!["position"]![2]!;
+    Require(float.IsFinite(z), "The live scene returned a non-finite depth position.");
+    return (renderId, z);
+}
+async Task StaleScenePick(string renderId)
+{
+    var stale = await Call("scene_pick", new { renderId, x = 128, y = 128 });
+    Require((bool?)stale["ok"] == false &&
+        ((string?)stale["error"])?.Contains("live scene changed", StringComparison.OrdinalIgnoreCase) == true,
+        "An obsolete live frame remained pickable after the grid revision changed. " + stale.ToJsonString());
 }
 async Task HistoryStep(string action, JsonNode expected)
 {

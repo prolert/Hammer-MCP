@@ -144,3 +144,12 @@ Episode One (2007) Hammer keeps an entity's keyvalues as a flat `CUtlVector<MDke
 layout carries the GoldSrc-style array keys (`entity.keyValueCount`, `entity.keyValueSize`, `entity.keyLength`,
 `entity.valueOffset`, `entity.valueLength`; `entity.keyValues` is the vector, whose first field is the data pointer)
 instead of the `kv.*` tree keys. A Source layout needs one of the two sets complete.
+
+## Native scene snapshot
+
+The optional standalone Hammer++ profile advertises `terrainProtocol=1` and `sceneProtocol=1` only for the verified x64 build. These calls require active Auto mode and the matching document window. The adapter dispatches through the existing UI-thread handler. A failed check rejects the operation. Native writes remain confined to `terrain_edit`.
+
+- `scene_read` takes the same decimal document window string as `terrain_read`, an optional terrain `revision` and a separate `sceneRevision`. Both snapshots use the same UI dispatch. The response is a terrain frame with additional `sceneRevision`, `sceneDelta`, `brushCount`, `entityCount`, `sceneChanged`, `sceneRemoved` and `sceneData` fields. Missing or unmatched revisions trigger full transfers of the corresponding frame.
+- Positive `brushId` requests only that brush's face data. The `brush_faces` response contains one isolated record in `sceneData`. The owner field is omitted semantically and encoded as zero. Neither baseline changes.
+- The scene fields carry hex-encoded little-endian records. Integers and flags are 32-bit, coordinates are finite binary32 and strings use a byte count followed by UTF-8. Each deletion is a kind and ID pair. Records begin with kind, ID and hidden flag. Kind 1 adds owner ID, face count and faces. Each face has side ID, displacement flag, material, three plane points, two five-float texture axes, vertex count and XYZ polygon points. Kind 2 adds a brush-owner flag, XYZ origin, class name, property count and key/value strings.
+- The scene budget is 100,000 solids, 100,000 entities and 128,000,000 binary record bytes. The reader rejects missing owners, duplicate IDs, malformed fields or trailing data. The adapter does not expose a generic memory access operation.

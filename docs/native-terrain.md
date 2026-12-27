@@ -31,6 +31,17 @@ For a preview, stage the operations first and pass each new token to the next to
 - `terrain_watch` takes the current token. It checks every 200 ms by default for up to 3 seconds, configurable up to 30 seconds. On change use `terrain_sync` and render again. There is no continuous worker after the call returns. A conflict on a staged side keeps the draft intact.
 - `terrain_profile` reports local elapsed time in milliseconds, recent median and p95 (at most 128 samples), last adapter timings, the latest validation scope, and VMF export counts. The byte count covers the hexadecimal grid data field only.
 
+## Live scene
+
+The optional adapter exposes `hammer_status.adapter.liveScene` for the same verified standalone Hammer++ 8873 x64 build in Auto mode. A saved path identifies the open map. The scene itself comes from the current document. No write, temporary VMF, clipboard operation, camera movement or focus change is needed.
+
+- Start with `scene_live`. Filters include `brushIds`, `entityIds`, `material`, `className`, `includeHidden` and `keys` for entity properties. With `center` and `radius`, the search sphere tests brush bounds from actual polygons or displacement sheets and entity origins. Use `origin` on the entity itself for its current position. Entity connections and editor helpers are outside this snapshot. Counts cover the full document including hidden objects. Filtered results page brushes and entities separately using the same `offset` and `limit`.
+- Pass the latest revision to `scene_watch`. It polls the whole scene for up to 30 seconds. Set `timeoutMs=0` for one read. Each result groups changed, added or removed IDs by kind, capped at 500 per list. The next call takes the returned revision. A different `scene_live` call can replace the observation. Each poll checks the document again. Very short polling intervals on a large map can interrupt interactive editing.
+- `get_live_brush_faces` can read an individual brush without transferring the full scene. It and `list_live_brushes` prefer native reads when available. Choose `native=true` to require this path. Choose `native=false` for legacy export on a restored window. Compare geometry by ID because face order, material case and decimal formatting can differ.
+- Use `scene_render` with `liveScene=true`. Omit both camera vectors to use the current 3D camera pose. The supplied horizontal FOV and image proportions determine the projection. For speed start with `models=false` and `textures=false`. Enable them for a closer look using installed Source assets. The image represents current polygons and prop placements with simplified shading. It cannot reproduce baked lighting, transparency or all editor visibility filters. Only the latest successful frame is pickable. `scene_pick` accepts either one pixel or up to 128 pairs and checks the live revision once per call.
+- `hammer_pick` with `liveScene=true` reports up to 32 distinct sides along a ray. Eight is the default. Check `coincidentWithFirst` for overlapping surfaces within 1/32 unit of the first hit. A depth buffer and ray can choose different sides where clip and decorative faces coincide. Props are excluded from this ray. `selection_inspect` with `liveScene=true` uses current object IDs on the verified build and confirms that the selection stayed stable.
+- The adapter returns changed records after the initial snapshot. A different process, map, unsupported layout or stale revision can require a refresh. Stop on errors before editing. A scene revision is separate from the terrain token. Reading the scene leaves any staged edits untouched. Use `terrain_preview` to see the draft.
+
 ## Background operation
 
 Direct operations leave the camera, clipboard, focus and window state alone. Dialog-based brush commands refuse to open their dialogs while minimized. The saved-file workflow and software preview work independently of the visible desktop. The editor must still be responsive. Camera tours, menu operations and UI-based tools have their own requirements.
@@ -55,7 +66,21 @@ Run the following command on the same desktop as a fresh disposable copy of the 
 dotnet run --file src/tests/TerrainNativeSmoke.cs -- C:\tools\hammer-mcp-cli.exe 1234 C:\maps\lab-copy.vmf samples/terrain-lab.vmf --edit-lab
 ```
 
-### Timings from one Windows machine
+### Preview 5 measurements
+
+On the same 61.5 MB fixture, the native traversal matched the file's complete set of 14,518 solid IDs, 87,706 side IDs and 7,500 entity IDs, including hidden objects. The saved summary uses the original direct-child counting convention. The table compares the same calls against [upstream develop](https://github.com/EpicMorg/Hammer-MCP/commit/fa4ced736624ea59dfebe97190bf13d77b9f9229) in a single hidden desktop session. These are elapsed times for warmed local stdio calls after two warm-ups. They exclude startup, agent inference and approval. The editor stayed minimized during the fork trials.
+
+| Operation | Upstream median | Preview 5 median | Preview 5 p95 | Time saved | Trials per version |
+|---|---:|---:|---:|---:|---:|
+| Saved `map_summary` | 101.472 ms | 0.411 ms | 0.512 ms | 99.59% | 21 |
+| Saved `list_entities` with limit 50 | 185.915 ms | 0.492 ms | 0.586 ms | 99.74% | 21 |
+| `get_live_brush_faces` on the same six-sided brush | 1,515.183 ms | 25.920 ms | 31.218 ms | 98.29% | 11 |
+
+All six side IDs, materials ignoring case and displacement flags agreed. Plane coordinates and texture axes agreed within 0.00001 on this brush. A repeated scene read with one brush filter took 69.47 ms median over 11 trials. The initial transfer included about 47.5 MB of hexadecimal scene and grid data. An unchanged delta carried zero record bytes. A repeated 640×480 render without models or textures took 324.45 ms median for one fixed view over seven trials. Costs depend on map and camera.
+
+Upstream lacks the direct grid transaction. On the same large fixture the one-vertex XYZ and alpha commit went from 59.03 ms in Preview 4 to 33.03 ms median in Preview 5, with a 41.01 ms p95 over 11 trials. The update carried 4,628 data bytes. The sample inspection and 3×3 dab during a minimized boost took 10.29 ms median over 15 trials. Each trial checked the resulting vertices and a single Undo outside the timed interval. These measurements do not predict end-to-end mapping time.
+
+### Preview 4 measurements
 
 These are local warmed stdio request times. They exclude model inference, server startup, user approval and external verification. The large fixture was a private 61.5 MB VMF with 4,104 displacement grids on a separate non-input desktop. No fixture content is distributed. The reference CLI was built from [EpicMorg develop fa4ced7](https://github.com/EpicMorg/Hammer-MCP/commit/fa4ced736624ea59dfebe97190bf13d77b9f9229). The same editor, saved file and PID were used for each pair.
 

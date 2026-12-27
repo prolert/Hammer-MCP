@@ -9,6 +9,13 @@ public static class SceneGeometry
     public static IReadOnlyList<SceneTriangle> FromPicker(MapPicking picker, NativeTerrain? terrain = null, bool includeHidden = false)
     {
         var triangles = new List<SceneTriangle>();
+        var axes = new Dictionary<(string?, Vector3), (Vector3 Axis, float Offset, float Scale)>();
+        (Vector3 Axis, float Offset, float Scale) CachedAxis(string? value, Vector3 fallback)
+        {
+            if (!axes.TryGetValue((value, fallback), out var result))
+                axes[(value, fallback)] = result = Axis(value, fallback);
+            return result;
+        }
         var pending = terrain?.Faces.Values.Where(f => includeHidden || terrain.Visible(f.SideId)).ToDictionary(f => f.SideId);
         foreach (var solid in picker.Solids)
             foreach (var face in solid.Faces)
@@ -24,8 +31,8 @@ public static class SceneGeometry
                     continue;
                 }
                 var source = solid.Brush.Faces.Single(f => f.Id == face.SideId);
-                var u = Axis(source.UAxis, Vector3.UnitX);
-                var v = Axis(source.VAxis, -Vector3.UnitY);
+                var u = CachedAxis(source.UAxis, Vector3.UnitX);
+                var v = CachedAxis(source.VAxis, -Vector3.UnitY);
                 if (face.Displacement)
                     for (var i = 0; i + 2 < face.Vertices.Length; i += 3) Add(face.Vertices[i], face.Vertices[i + 1], face.Vertices[i + 2]);
                 else
@@ -45,18 +52,38 @@ public static class SceneGeometry
         var v = Axis(vAxis, -Vector3.UnitY);
         var n = face.Size;
         var result = new List<SceneTriangle>(2 * (n - 1) * (n - 1));
-        for (int row = 0; row < n - 1; ++row)
-            for (int col = 0; col < n - 1; ++col)
-            {
-                int a = row * n + col, b = a + 1, c = a + n, d = c + 1;
-                if (((row + col) & 1) == 0) { Add(a, b, d); Add(a, d, c); }
-                else { Add(a, b, c); Add(b, d, c); }
-            }
+        Tessellate(n, Add);
         return result;
 
         void Add(int a, int b, int c) => result.Add(new(face.BrushId, face.SideId, entity, face.Material,
             face.Points[a], face.Points[b], face.Points[c], true)
         { UAxis = u.Axis, UOffset = u.Offset, UScale = u.Scale, VAxis = v.Axis, VOffset = v.Offset, VScale = v.Scale });
+    }
+
+    // The picking mesh only needs positions. Avoid allocating a render
+    // triangle and a temporary three-element array for every grid triangle.
+    public static Vector3[] GridVertices(TerrainFace face)
+    {
+        int n = face.Size, i = 0;
+        var vertices = new Vector3[6 * (n - 1) * (n - 1)];
+        Tessellate(n, (a, b, c) =>
+        {
+            vertices[i++] = face.Points[a];
+            vertices[i++] = face.Points[b];
+            vertices[i++] = face.Points[c];
+        });
+        return vertices;
+    }
+
+    private static void Tessellate(int n, Action<int, int, int> add)
+    {
+        for (int row = 0; row < n - 1; ++row)
+            for (int col = 0; col < n - 1; ++col)
+            {
+                int a = row * n + col, b = a + 1, c = a + n, d = c + 1;
+                if (((row + col) & 1) == 0) { add(a, b, d); add(a, d, c); }
+                else { add(a, b, c); add(b, d, c); }
+            }
     }
 
     private static (Vector3 Axis, float Offset, float Scale) Axis(string? text, Vector3 fallback)

@@ -1893,7 +1893,7 @@
       "shell": { "present": true, "versionRule": "none" },
       "memory": {
         "layout": "source", "module": "hammerplusplus_dll.dll", "activeDoc": "0xc62878", "doc.vtable": "0x977eb0", "doc.selection": "0xb88", "selection.list": "0x18",
-        "object.origin": "0x50", "object.mins": "0xb0", "object.maxs": "0xbc", "object.parent": "0x40", "entity.vtable": "0x9a95d8", "entity.className": "0x1c8",
+        "object.origin": "0x50", "object.mins": "0xb0", "object.maxs": "0xbc", "object.id": "0x140", "object.parent": "0x40", "entity.vtable": "0x9a95d8", "entity.className": "0x1c8",
         "entity.classNameLength": "0x40", "entity.keyValues": "0x198", "kv.nodes": "0x8", "kv.alloc": "0x10", "kv.root": "0x18", "kv.nodeSize": "0x460",
         "kv.left": "0x0", "kv.right": "0x2", "kv.key": "0x10", "kv.keyLength": "0x50", "kv.value": "0x60", "kv.valueLength": "0x400",
         "solid.vtable": "0x9acc08", "solid.faces": "0x1a0", "solid.faceCount": "0x1b0", "face.size": "0x360", "face.texture": "0x58", "face.textureLength": "0x104",

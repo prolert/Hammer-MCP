@@ -48,6 +48,16 @@ Connect to a saved disposable copy of `samples/terrain-lab.vmf` with `--stdio --
 
 Try asking the agent to read the live grids, raise the center of side 45 by 16 units and add 64 alpha at the center of side 52 in one native batch. Both centers are row 4, column 4. Verify the IDs and leave the map unsaved. On success Ctrl+Z undoes both changes. Try [the exact calls](native-terrain.md) or [a staged preview](terrain-vision.md#5-apply). If the editor reports `inspect`, stop and review the map and its history.
 
+## See unsaved changes
+
+When `hammer_status.adapter.liveScene` is true in Auto mode, try this on your own map or the sample.
+
+1. Inspect `scene_live` with `{"center":[96,96,0],"radius":64}`. Use `scene_watch` with its revision and `timeoutMs=0` for one comparison. For pending draft strokes use `terrain_preview`.
+2. Call `scene_render` with `{"liveScene":true,"models":false,"textures":false}` for a quick view from the editor camera, even while minimized. The software camera uses the requested aspect and horizontal FOV. Add an explicit eye and target to see another angle.
+3. Pass the render ID to `scene_pick` with a pixel or a list such as `{"renderId":"ID","pixels":[[480,320],[500,320]]}` at the default resolution. Use `hammer_pick` with `{"liveScene":true,"layers":8}` to check for overlapping clip and visible surfaces. `selection_inspect` accepts `liveScene=true` to check actual object IDs.
+
+See [live scene](native-terrain.md#live-scene) for scope and measurements.
+
 ## Tool groups
 
 - **3D.** Call `scene_render` with `{"eye":[320,-80,258],"target":[180,96,10],"width":840,"height":480,"seams":true}`. Query pixel (420,240) with `scene_pick` and the latest `renderId`. Use `clipMin` and `clipMax` to cut through walls and `highlightIds` to inspect problem areas. Use `check_brush_overlaps`, `check_model_clipping` with assets, and `terrain_validate` to identify issues. These images show saved geometry. Lighting is directional, cuts are open and model materials are simplified. Check warnings for omitted objects and texture fallbacks.
@@ -84,6 +94,10 @@ Try asking the agent to read the live grids, raise the center of side 45 by 16 u
 На копии учебной карты попросите «Прочитай сетки через terrain_live. На грани 45 подними центр на 16 единиц, а на 52 добавь в центре 64 альфы. Оба центра в строке 4 и столбце 4. Примени вместе через terrain_commit_batch, проверь ID и оставь карту несохранённой». [Вызовы и замеры](native-terrain.md).
 
 При `mode=direct` весь пакет остаётся в открытой карте, его отменяет один Ctrl+Z. Для короткой серии правок в свёрнутом редакторе можно вызвать `terrain_live` с `boostSeconds=5`. На это время может вырасти нагрузка на процессор и видеокарту. При `copy` заберите отдельную VMF. При `inspect` остановитесь и проверьте историю Hammer++, повторять мазок опасно. Старый режим замены брашей через буфер обмена меняет ID и может добавить несколько шагов отмены.
+
+**Открытая сцена в Hammer++.** В режиме Auto проверьте `hammer_status.adapter.liveScene=true`. На учебной карте вызовите `scene_live` с `{"center":[96,96,0],"radius":64}`. Передайте полученную ревизию в `scene_watch` с `timeoutMs=0`, чтобы узнать, что изменилось. Фильтры действуют на выдачу списка. Наблюдение охватывает всю карту.
+
+Для быстрого кадра из текущей камеры вызовите `scene_render` с `{"liveScene":true,"models":false,"textures":false}`. Окно можно оставить свёрнутым. Поле зрения и пропорции кадра задаются в запросе. Для другого ракурса укажите `eye` и `target`. Передайте его `renderId` в `scene_pick` с `x,y` или массивом `pixels` до 128 пар. Изменившийся кадр нужно построить заново. Для проверки перекрытий вызовите `hammer_pick` с `{"liveScene":true,"layers":8}`. Для ID выделенного объекта используйте `selection_inspect` с `liveScene=true`.
 
 **Проверка.** `scene_render` с `liveTerrain=true` показывает несохранённые сетки поверх сохранённой сцены. `scene_pick` определяет объект и ближайшую вершину на видимой стороне. `terrain_watch` ждёт ручной правки до 30 секунд. `terrain_batch` объединяет мазки в один шаг отмены черновика. Для сверки внешних изменений вызовите `terrain_sync`. Перед применением используйте `terrain_preview` и `terrain_validate`.
 

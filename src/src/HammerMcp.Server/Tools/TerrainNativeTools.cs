@@ -87,11 +87,12 @@ public sealed partial class TerrainTools
         finally { lock (Gate) _metrics.Record("Watch", start); }
     }
 
-    private static int[] Differences(NativeTerrain before, NativeTerrain frame) =>
+    internal static int[] Differences(NativeTerrain before, NativeTerrain frame) =>
         before.Faces.Keys.Union(frame.Faces.Keys).Where(id =>
             !before.Faces.TryGetValue(id, out var a) || !frame.Faces.TryGetValue(id, out var b) ||
             before.CanPaint(id) != frame.CanPaint(id) || before.Visible(id) != frame.Visible(id) ||
-            a.BrushId != b.BrushId || !TerrainPatch.Equivalent(a, b, 0) || !a.Alpha.AsSpan().SequenceEqual(b.Alpha)).ToArray();
+            !ReferenceEquals(a, b) && (a.BrushId != b.BrushId || a.Material != b.Material || !TerrainPatch.Equivalent(a, b, 0) ||
+                !a.Base.AsSpan().SequenceEqual(b.Base) || !a.Alpha.AsSpan().SequenceEqual(b.Alpha))).ToArray();
 
     [McpServerTool(Name = "terrain_live", Destructive = false)]
     [Description("Start or refresh a native terrain session without VMF export, focus, camera or clipboard changes. Requires hammer_status.adapter.nativeTerrain. Includes unsaved world displacement grids. Keep the token, stage ordinary terrain operations, then terrain_apply with direct=true for ONE Hammer Undo and a new token. For outstanding edits use terrain_sync instead. Filter by brushIds or sideIds. Optional boostSeconds=1..30 temporarily enables full-rate UI processing while minimized. This can increase CPU/GPU usage. Use 0 to release early. Center is optional XYZ, indices are zero-based.")]

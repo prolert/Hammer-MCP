@@ -25,12 +25,20 @@ public sealed record SceneTexture(int Width, int Height, uint[] Rgb, bool Fallba
 /// <summary>Read-only Source assets for the independent scene renderer; unsupported content is explicit.</summary>
 public static class SceneAssets
 {
-    public static SceneModelResult Models(string mapPath, AssetResolver? assets, int maxTriangles = 250_000)
+    public static SceneModelResult Models(string mapPath, AssetResolver? assets, int maxTriangles = 250_000, bool includeHidden = false)
     {
+        if (maxTriangles is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maxTriangles));
+        return Models(VmfEntities.Read(mapPath), assets, maxTriangles, includeHidden);
+    }
+
+    /// <summary>Render the supplied entity frame, including current unsaved prop transforms and visibility.</summary>
+    public static SceneModelResult Models(IReadOnlyList<VmfEntity> entities, AssetResolver? assets, int maxTriangles = 250_000, bool includeHidden = false)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
         if (maxTriangles is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maxTriangles));
         var result = new List<SceneTriangle>();
         var warnings = new List<string>();
-        var props = VmfEntities.Read(mapPath).Where(e => !e.Hidden && e.ClassName.StartsWith("prop_", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var props = entities.Where(e => (includeHidden || !e.Hidden) && e.ClassName.StartsWith("prop_", StringComparison.OrdinalIgnoreCase)).ToArray();
         if (assets is null)
             return new(result, props.Length == 0 ? [] : ["Model assets are unavailable; props are omitted."]);
         var duplicates = props.GroupBy(e => e.Id).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -51,11 +52,31 @@ void Require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+// Only on Hammer's UI thread, for known fields of the verified build. Avoid
+// one kernel transition per polygon or property in large open documents.
+// Keep SEH in a leaf without C++ destructors. Abort the whole snapshot on
+// unreadable input and let unrelated exceptions propagate.
+bool CopyEditorField(const void* source, void* dest, size_t count) {
+#if defined(_MSC_VER)
+    __try {
+        std::memcpy(dest, source, count);
+        return true;
+    } __except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ||
+                 GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR) ?
+                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+#else
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), source, dest, count, &got) && got == count;
+#endif
+}
+
 void ReadBlock(Address address, void* dest, size_t count) {
     if (!count) return;
-    SIZE_T got = 0;
-    Require(address > 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address),
-        dest, count, &got) && got == count, "Unreadable grid. Inspect the active document.");
+    Require(address > 0x10000 && address <= UINTPTR_MAX - count &&
+        CopyEditorField(reinterpret_cast<const void*>(address), dest, count),
+        "Unreadable editor data. Inspect the active document.");
 }
 template<class T> T Get(Address a) {
     T value{};
@@ -417,7 +438,10 @@ void Hex(std::string& result, const void* input, size_t length) {
 }
 void Number(std::string& result, int n) { Hex(result, &n, sizeof n); }
 
-std::string Reply(HWND frame, const std::string& id, Snapshot&& now, bool delta, Clock::time_point started) {
+#include "scene.inl"
+
+std::string Reply(HWND frame, const std::string& id, Snapshot&& now, bool delta, Clock::time_point started,
+                  const std::string& sceneFields) {
     std::string data;
     int changed = 0;
     for (const auto& [side, tile] : now.faces) {
@@ -455,8 +479,11 @@ std::string Reply(HWND frame, const std::string& id, Snapshot&& now, bool delta,
         ",\"paintSide\":" + std::to_string(previous.hitSide) + ",\"paintIndex\":" + std::to_string(previous.hitIndex) +
         ",\"uiMs\":" + std::to_string(std::chrono::duration<double, std::milli>(Clock::now() - started).count()) +
         ",\"data\":\"";
+    result.reserve(result.size() + data.size() + sceneFields.size() + 2);
     result.append(data);
-    result += "\"}";
+    result += "\"";
+    result.append(sceneFields);
+    result += "}";
     return result;
 }
 } // namespace
@@ -471,6 +498,8 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
         Require(request.boostSeconds >= -1 && request.boostSeconds <= 30 &&
             (!request.edit || request.boostSeconds == -1), "Use boostSeconds 0..30 on a native read.");
         auto active = Active(frame, request.document);
+        if (request.scene && request.brushId != 0)
+            return scene::Faces(active, escapedId, request.brushId);
         bool delta = active == previous.document && !request.revision.empty() && request.revision == previous.revision;
         auto now = Capture(active);
         if (request.edit) {
@@ -489,7 +518,8 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
             boostUntil = GetTickCount64() + 1000ULL * request.boostSeconds;
             if (begin) SendMessageW(frame, WM_ACTIVATEAPP, TRUE, 0);
         }
-        return Reply(frame, escapedId, std::move(now), delta, start);
+        auto fields = request.scene ? scene::Reply(active, request.sceneRevision) : std::string{};
+        return Reply(frame, escapedId, std::move(now), delta, start, fields);
     } catch (const std::exception& e) {
         return "{\"type\":\"" + std::string(started ? "inspect" : "refused") + "\",\"id\":\"" +
             escapedId + "\",\"message\":\"" + e.what() + "\"}";
