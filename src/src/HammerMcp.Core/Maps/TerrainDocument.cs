@@ -23,6 +23,9 @@ public sealed class TerrainDocument
 
     public IReadOnlyDictionary<int, TerrainFace> Faces { get; }
 
+    /// <summary>A repeated export with identical content can reuse the parsed document.</summary>
+    public bool MatchesSource(string text) => string.Equals(_text, text, StringComparison.Ordinal);
+
     private TerrainDocument(string text, Dictionary<int, FaceSource> sources)
     {
         _text = text;
@@ -109,7 +112,7 @@ public sealed class TerrainDocument
                 }
                 var face = new TerrainFace(id, brushId, material, power, basePoints, points, alpha);
                 sources.Add(id, new(face, (Vector3[])basePoints.Clone(), (Vector3[])points.Clone(), (float[])alpha.Clone(),
-                    offsetPoints, displacement, offsets, alphas, Child(displacement, "normals")!));
+                    offsetPoints, displacement, offsets, alphas, Child(displacement, "normals")!, solid.Start, solid.Close + 1));
             }
         }
         return new(text, sources);
@@ -119,10 +122,53 @@ public sealed class TerrainDocument
     /// Writes requested final world points through offsets, preserving normals and distances at the same power.
     /// Power changes rebuild standard grids and require uniform triangle tags and unrestricted allowed vertices.
     /// </summary>
-    public string Render(IReadOnlyDictionary<int, TerrainFace> changes)
+    public string Render(IReadOnlyDictionary<int, TerrainFace> changes) => Render(changes, out _);
+
+    /// <summary>
+    /// Parse the newly serialized solids, including their unedited sides. All other text is copied verbatim
+    /// from this same parsed source. Return the complete face set for map-wide seam validation.
+    /// </summary>
+    public (string Text, IReadOnlyDictionary<int, TerrainFace> Faces) RenderChecked(IReadOnlyDictionary<int, TerrainFace> changes)
+    {
+        string text = Render(changes, out var patches);
+        if (patches.Count == 0) return (text, Faces);
+        var solids = changes.Keys.Select(id => (_sources[id].SolidStart, _sources[id].SolidEnd))
+            .Distinct().OrderBy(x => x.SolidStart);
+        var excerpt = new StringBuilder();
+        int at = 0, shift = 0, previousEnd = 0;
+        foreach (var (start, end) in solids)
+        {
+            if (start < previousEnd) throw Invalid("Overlapping solids.");
+            previousEnd = end;
+            int shiftedStart = start + shift;
+            while (at < patches.Count && patches[at].Start < end)
+            {
+                var patch = patches[at++];
+                if (patch.Start <= start || patch.Start + patch.Length >= end)
+                    throw Invalid("Terrain patch outside the selected solid.");
+                shift += patch.Text.Length - patch.Length;
+            }
+            excerpt.Append(text, shiftedStart, end + shift - shiftedStart).Append('\n');
+        }
+        if (at != patches.Count) throw Invalid("Unverified terrain patch.");
+        var reparsed = Parse(excerpt.ToString());
+        var faces = new Dictionary<int, TerrainFace>(Faces);
+        foreach (var (id, face) in reparsed.Faces)
+        {
+            if (!faces.TryGetValue(id, out var original) || original.BrushId != face.BrushId)
+                throw Invalid("Serialized terrain changed an ID.");
+            faces[id] = face;
+        }
+        foreach (var (id, expected) in changes)
+            if (!reparsed.Faces.TryGetValue(id, out var actual) || !TerrainPatch.Equivalent(expected, actual, .01f))
+                throw Invalid($"Serialization changed the staged surface of side {id}.");
+        return (text, faces);
+    }
+
+    private string Render(IReadOnlyDictionary<int, TerrainFace> changes, out List<Patch> patches)
     {
         ArgumentNullException.ThrowIfNull(changes);
-        var patches = new List<Patch>();
+        patches = [];
         foreach (var (id, face) in changes)
         {
             if (!_sources.TryGetValue(id, out var source)) throw new KeyNotFoundException($"No displacement side {id}.");
@@ -481,7 +527,8 @@ public sealed class TerrainDocument
 
     private static InvalidDataException Invalid(string detail) => new("Malformed or unsupported VMF terrain: " + detail);
     private sealed record FaceSource(TerrainFace Face, Vector3[] Base, Vector3[] Points, float[] Alpha,
-        Vector3[] OriginalOffsets, Block Displacement, Value[]? Offsets, Value[] Alphas, Block Normals);
+        Vector3[] OriginalOffsets, Block Displacement, Value[]? Offsets, Value[] Alphas, Block Normals,
+        int SolidStart, int SolidEnd);
     private sealed record Patch(int Start, int Length, string Text);
     private sealed record Value(string Key, int Start, int Content, int Length);
     private sealed class Block(string name, int start)

@@ -15,25 +15,26 @@ public sealed record TerrainVertex(int SideId, int Row, int Column, float[]? Pos
 /// <summary>One bounded, explicitly versioned terrain workspace per editor server. Brushes are immutable until Apply.</summary>
 [McpServerToolType]
 [SupportedOSPlatform("windows")]
-public sealed class TerrainTools(HammerTarget target, BrushTools brushes, HammerRegistry registry, GameData data, ActivityLog log)
+public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes, HammerRegistry registry, GameData data, ActivityLog log)
 {
-    private sealed record Binding(int Pid, nint Window, string Path, long Size, long Written, int Version);
-    private sealed record Workspace(Binding Bound, TerrainDocument Source, TerrainDraft Draft, bool Live)
+    private sealed record Binding(int Pid, nint Window, string Path, long Size, long Written, int? Version, bool LiveAvailable);
+    private sealed record Workspace(Binding Bound, TerrainDocument Source, TerrainDraft Draft, bool Live, Encoding Encoding)
     {
         public TerrainSeamAnalysis? Index { get; set; }
         public TerrainSeamAnalysis Analysis => Index ??= TerrainSeams.Analyze(Draft.Current);
     }
     private Workspace? _current;
-    private (int Pid, string Exe)? _verifiedEditor;
+    private (int Pid, string Exe, bool PlusPlus)? _verifiedEditor;
 
     // The loaded editor family stays constant over a process lifetime. Avoid rehashing
     // a large editor DLL on each read and stroke. Recheck on attachment changes.
     private bool IsPlusPlus(HammerProcess p)
     {
-        if (_verifiedEditor == (p.ProcessId, p.ExePath)) return true;
-        if (StatusTools.Identify(registry, p.ExePath).Build?.Family != "hammerplusplus") return false;
-        _verifiedEditor = (p.ProcessId, p.ExePath);
-        return true;
+        if (_verifiedEditor is { } known && known.Pid == p.ProcessId && known.Exe == p.ExePath)
+            return known.PlusPlus;
+        bool plusPlus = StatusTools.Identify(registry, p.ExePath).Build?.Family == "hammerplusplus";
+        _verifiedEditor = (p.ProcessId, p.ExePath, plusPlus);
+        return plusPlus;
     }
     private object Gate => brushes.DocumentGate;
     private static float[] XYZ(Vector3 v) => [v.X, v.Y, v.Z];
@@ -42,17 +43,42 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
     private static bool Recoverable(Exception e) => e is InvalidDataException or IOException or InvalidOperationException
         or UnauthorizedAccessException or ArgumentException or KeyNotFoundException or FormatException or NotSupportedException or OverflowException;
 
-    private (Binding Bound, TerrainLive Editor) Bind()
+    private (Binding Bound, TerrainLive? Editor) Bind()
     {
-        if (target.Control.Paused || target.Current() is not { HasShellChannel: true } p ||
-            p.IsSource2 || p.OpenMapPath is not { } path || !Path.IsPathFullyQualified(path) ||
-            !path.EndsWith(".vmf", StringComparison.OrdinalIgnoreCase) || !File.Exists(path) ||
-            !IsPlusPlus(p))
-            throw new InvalidOperationException("Attach a supported, unpaused Hammer++ with a saved VMF and working shell.");
-        var window = new HammerBrushWindow(p);
+        if (target.Control.Paused) throw new InvalidOperationException("The agent is paused.");
+        var process = target.SavedVmf is null ? target.Current() : null;
+        var path = target.SavedVmf ?? process?.OpenMapPath;
+        if (process is { IsSource2: true } || path is null || !Path.IsPathFullyQualified(path) ||
+            !path.EndsWith(".vmf", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidOperationException("Open a saved Source 1 VMF in Hammer or start the CLI with --vmf FILE.");
+
         var file = new FileInfo(path);
-        return (new(p.ProcessId, window.Document, path, file.Length, file.LastWriteTimeUtc.Ticks,
-            VmfVersionInfo.Read(path).MapVersion), new(target, p, window, path));
+        int? version;
+        try { version = VmfVersionInfo.Read(path).MapVersion; }
+        catch (InvalidDataException) { version = null; } // Some external VMF exporters omit versioninfo.
+        TerrainLive? editor = null;
+        nint document = 0;
+        if (version is not null && process is { HasShellChannel: true } p && IsPlusPlus(p))
+        {
+            var window = new HammerBrushWindow(p);
+            document = window.Document;
+            editor = new(target, p, window, path);
+        }
+        return (new(process?.ProcessId ?? 0, document, path, file.Length, file.LastWriteTimeUtc.Ticks,
+            version, editor is not null), editor);
+    }
+
+    // Only numeric rows change. Preserve unrelated bytes, even in old code-page VMFs,
+    // without guessing which Windows locale the mapper used.
+    internal static (string Text, Encoding Encoding) ReadSaved(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        if (bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble))
+            return (new UTF8Encoding(true, true).GetString(bytes, 3, bytes.Length - 3), new UTF8Encoding(true, true));
+        if (bytes.AsSpan().Contains((byte)0))
+            throw new InvalidDataException("Expected a text VMF in UTF-8 or an 8-bit encoding.");
+        try { return (new UTF8Encoding(false, true).GetString(bytes), new UTF8Encoding(false, true)); }
+        catch (DecoderFallbackException) { return (Encoding.Latin1.GetString(bytes), Encoding.Latin1); }
     }
 
     private Workspace Get(string token)
@@ -80,18 +106,19 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
     }
 
     [McpServerTool(Name = "terrain_inspect", Destructive = false)]
-    [Description("Inspect Hammer++ displacement grids. live=true exports once including unsaved edits; false reads the saved VMF. Subsequent requests reuse that snapshot until refresh=true. Returns a revision token required by staging tools. Optional center [x,y,z] and radius filter actual grid bounds, sideIds is an explicit face filter. vertices=true returns XYZ and alpha per vertex. No map changes.")]
+    [Description("Inspect Source 1 displacement grids. On supported Hammer++ live=true exports once including unsaved edits. Otherwise reads the saved VMF only. Check source and liveAvailable. Reuses the snapshot until refresh=true. Returns a revision token for staging. Optional center [x,y,z] and radius filter grid bounds, sideIds filters faces. vertices=true returns XYZ and alpha per vertex. No map changes.")]
     public object Inspect(int[]? sideIds = null, float[]? center = null, float radius = 512, bool vertices = false,
         int offset = 0, int limit = 32, bool live = true, bool refresh = false) => Run(() =>
     {
         var (bound, editor) = Bind();
+        live &= editor is not null;
         if (refresh || _current is null || _current.Bound != bound || _current.Live != live)
         {
             if (_current?.Draft.ChangedCount > 0) throw new InvalidOperationException("Apply or discard staged changes first.");
-            string text = live ? editor.Capture() : File.ReadAllText(bound.Path, new UTF8Encoding(false, true));
+            var (text, encoding) = live ? (editor!.Capture(), new UTF8Encoding(false, true)) : ReadSaved(bound.Path);
             var terrain = TerrainDocument.Parse(text);
             if (Bind().Bound != bound) throw new InvalidOperationException("Document changed during inspection.");
-            _current = new(bound, terrain, new(terrain.Faces.Values), live);
+            _current = new(bound, terrain, new(terrain.Faces.Values), live, encoding);
         }
         var state = _current;
         var draft = state.Draft;
@@ -107,6 +134,9 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
             ok = true,
             token = draft.Token,
             source = live ? "live snapshot" : "saved VMF",
+            bound.LiveAvailable,
+            copyOnly = !bound.LiveAvailable,
+            encoding = state.Encoding.WebName,
             path = bound.Path,
             mapVersion = bound.Version,
             total = region.Length,
@@ -349,7 +379,8 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
                 state = Get(token);
                 if (state.Draft.ChangedCount == 0) return Refuse("No staged changes.");
             }
-            bool replace = live && allowClipboardOverwrite;
+            bool replace = state.Bound.LiveAvailable && live && allowClipboardOverwrite;
+            openCopy &= state.Bound.LiveAvailable;
             string detail = replace ? "replace terrain in Hammer (new IDs, clipboard overwritten) and write a separate VMF" :
                 "write a separate terrain VMF" + (openCopy ? " and open it" : "");
             return target.Changes.Run($"Terrain on {Path.GetFileName(state.Bound.Path)}: {detail}", () =>
@@ -380,13 +411,16 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
         string text;
         TerrainDocument source;
         string? failure = null;
-        if (s.Live || replace)
+        var encoding = s.Encoding;
+        if (editor is not null && (s.Live || replace))
         {
             try
             {
                 text = editor.Capture();
-                source = TerrainDocument.Parse(text);
-                if (!SameSurface(source, s.Source)) throw new InvalidDataException("Live terrain changed since inspection. Reinspect with live=true.");
+                encoding = new UTF8Encoding(false, true);
+                source = s.Source.MatchesSource(text) ? s.Source : TerrainDocument.Parse(text);
+                if (!ReferenceEquals(source, s.Source) && !SameSurface(source, s.Source))
+                    throw new InvalidDataException("Live terrain changed since inspection. Sync the draft with terrain_sync.");
             }
             catch (Exception ex) when ((ex is InvalidOperationException or IOException) && !target.Control.Paused)
             {
@@ -395,27 +429,27 @@ public sealed class TerrainTools(HammerTarget target, BrushTools brushes, Hammer
                 failure = $"Live capture unavailable ({ex.Message}). Copy based on the inspected snapshot only.";
                 replace = false;
                 source = s.Source;
+                encoding = s.Encoding;
                 text = source.Render(new Dictionary<int, TerrainFace>());
             }
         }
         else
         {
-            text = File.ReadAllText(path, new UTF8Encoding(false, true));
+            (text, encoding) = ReadSaved(path);
             source = s.Source;
-            if (source.Render(new Dictionary<int, TerrainFace>()) != text) throw new InvalidDataException("Saved VMF content changed.");
+            if (!encoding.Equals(s.Encoding) || !source.MatchesSource(text))
+                throw new InvalidDataException("Saved VMF content changed.");
         }
 
-        string edited = source.Render(changes);
-        var roundTrip = TerrainDocument.Parse(edited);
-        foreach (var (id, face) in changes)
-            if (!TerrainPatch.Equivalent(face, roundTrip.Faces[id], .01f))
-                throw new InvalidDataException($"Serialization changed the staged surface of side {id}.");
-        var report = TerrainSeams.Validate(roundTrip.Faces.Values.ToArray(), source.Faces.Values.ToArray());
+        var (edited, roundTrip) = source.RenderChecked(changes);
+        var report = TerrainSeams.Validate(roundTrip.Values.ToArray(), source.Faces.Values.ToArray());
         if (!report.IsValid) throw new InvalidDataException($"Cannot apply: {report.Issues.First().Message}");
-        editor.Check();
+        editor?.Check();
         if (Bind().Bound != bound) throw new InvalidOperationException("Map changed before writing.");
-        string copy = TerrainLive.WriteNew(path, edited, "edit");
-        if (File.ReadAllText(copy, new UTF8Encoding(false, true)) != edited) throw new IOException("VMF copy verification failed.");
+        string copy = TerrainLive.WriteNew(path, edited, "edit", encoding);
+        if (File.ReadAllText(copy, encoding) != edited) throw new IOException("VMF copy verification failed.");
+        if (editor is null)
+            return new(true, "copy", "Verified separate VMF. Original unchanged. No editor or clipboard operations.", copy);
         int[] brushIds = changes.Values.Select(f => f.BrushId).Distinct().ToArray();
         var result = editor.Apply(text, edited, roundTrip, brushIds, copy, replace, openCopy);
         return failure == null ? result : result with { Message = failure + " " + result.Message };

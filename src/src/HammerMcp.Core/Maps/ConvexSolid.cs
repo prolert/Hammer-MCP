@@ -222,7 +222,13 @@ internal sealed class ConvexSolid
         {
             var qd = side.Distance(q) + inset;
             if (pd < 0 != qd < 0 && pd != qd)
-                result.Add(Vector3.Lerp(p, q, pd / (pd - qd)));
+            {
+                // Initial face polygons span 262144 HU. Rounding the fraction to float
+                // before interpolation can create visible cracks between flush brushes.
+                double t = pd / ((double)pd - qd);
+                result.Add(new((float)(p.X + ((double)q.X - p.X) * t),
+                    (float)(p.Y + ((double)q.Y - p.Y) * t), (float)(p.Z + ((double)q.Z - p.Z) * t)));
+            }
             if (qd < 0 || qd == 0 && inset == 0)
                 result.Add(q);
             (p, pd) = (q, qd);

@@ -65,14 +65,14 @@ public sealed class CompileTools(HammerTarget target, GameData gameData)
         if (string.IsNullOrWhiteSpace(query))
             return new { error = "query is empty" };
         var process = target.Current();
-        if (process is null)
+        if (process is null && target.SavedVmf is null)
             return new { error = "no Hammer is attached" };
         var selection = gameData.Select(configName);
         if (selection.Active is not { } config)
             return new { error = selection.Problem ?? "no game config" };
         if (config.GoldSrc)
             return FindGoldSrcAssets(config, query, kind, limit);
-        var source2 = process.IsSource2;
+        var source2 = process?.IsSource2 == true;
         var resolver = source2 ? gameData.Source2Assets(config) : gameData.Assets(config);
         if (resolver is null)
             return new { error = source2 ? $"no Source 2 content found for {config.Name}" : $"no gameinfo.txt in GameDir '{config.GameDir}'" };
@@ -564,9 +564,9 @@ public sealed class CompileTools(HammerTarget target, GameData gameData)
 
     internal (string? Map, HammerGameConfig? Config, string? Error) MapAndConfig(string? configName)
     {
-        var map = target.Current()?.OpenMapPath;
+        var map = target.SavedVmf ?? target.Current()?.OpenMapPath;
         if (map is null || !File.Exists(map))
-            return (null, null, "no saved map open in the attached Hammer");
+            return (null, null, "no saved VMF is available");
         var s = gameData.Select(configName);
         return s.Active is null ? (map, null, s.Problem) : (map, s.Active, null);
     }

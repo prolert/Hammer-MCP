@@ -19,6 +19,10 @@ public static class Program
           hammer-mcp-cli [--stdio] [--pid N | --auto] [--adapter] [--mode Auto|Basic|Shell] [--registry FILE]
           hammer-mcp-cli --http [--port 47800] [--bind 127.0.0.1] [--token T] [--pid N | --auto] [--mode ...]
 
+          hammer-mcp-cli [--stdio] --vmf FILE [--game-dir DIR] [--mode Basic]
+
+          --vmf FILE   work on one saved Source 1 VMF without an editor. Writes copies only. Basic is read-only.
+          --game-dir   optional game folder containing gameinfo.txt, for model and material lookups with --vmf
           --stdio      MCP over stdin/stdout (default) - for clients that launch the server
           --http       Streamable HTTP on http://<bind>:<port>/mcp (a token is required beyond localhost)
           --pid N      work with the Hammer process N
@@ -35,11 +39,30 @@ public static class Program
         int? pid = null;
         var auto = false;
         var adapter = false;
+        string? vmf = null, gameDir = null;
         for (var i = 0; i < args.Length; i++)
         {
             string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
             switch (args[i])
             {
+                case "--game-dir":
+                    if (gameDir is not null || i + 1 == args.Length || string.IsNullOrWhiteSpace(args[i + 1])
+                        || !File.Exists(Path.Combine(args[i + 1], "gameinfo.txt")))
+                    {
+                        Console.Error.WriteLine("--game-dir requires one Source 1 folder containing gameinfo.txt.");
+                        return 2;
+                    }
+                    gameDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Next()));
+                    break;
+                case "--vmf":
+                    if (vmf is not null || i + 1 == args.Length || !args[i + 1].EndsWith(".vmf", StringComparison.OrdinalIgnoreCase)
+                        || !File.Exists(args[i + 1]))
+                    {
+                        Console.Error.WriteLine("--vmf requires one existing Source 1 .vmf file.");
+                        return 2;
+                    }
+                    vmf = Path.GetFullPath(Next());
+                    break;
                 case "--stdio": http = false; break;
                 case "--http": http = true; break;
                 case "--port": options = options with { Port = int.Parse(Next()) }; break;
@@ -59,6 +82,17 @@ public static class Program
             }
         }
 
+        if (vmf is null && gameDir is not null)
+        {
+            Console.Error.WriteLine("--game-dir requires --vmf FILE.");
+            return 2;
+        }
+        if (vmf is not null && (http || auto || pid is not null || adapter || options.Mode is not (McpMode.Auto or McpMode.Basic)))
+        {
+            Console.Error.WriteLine("--vmf uses stdio only. Omit --http, --auto, --pid and --adapter. Optional mode: Basic.");
+            return 2;
+        }
+
         if (pid is <= 0 || (pid is not null && auto) || (adapter && pid is null && !auto))
         {
             Console.Error.WriteLine("use a positive --pid N or --auto (not both); --adapter requires one of them\n\n" + Usage);
@@ -70,6 +104,8 @@ public static class Program
         log.Line += line => Console.Error.WriteLine(line);
         var target = new HammerTarget
         {
+            SavedVmf = vmf,
+            SavedGameDirectory = gameDir,
             AttachHint = OperatingSystem.IsWindows()
                 ? auto ? "--auto is waiting for one matching editor; start Hammer, or use --pid N if several are running"
                     : "start the requested Hammer, or launch hammer-mcp-cli with --auto (or --pid N)"
@@ -77,7 +113,8 @@ public static class Program
         };
         await using var connection = new CliConnection(target, log, HammerRegistry.LoadDefault(options.RegistryPath),
             options.Mode, auto, adapter, pid);
-        await connection.StartAsync();
+        if (vmf is null)
+            await connection.StartAsync();
 
         if (http)
         {

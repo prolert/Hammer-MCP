@@ -22,6 +22,16 @@ public sealed class GameData(HammerTarget target, HammerMcp.Core.Registry.Hammer
     /// <summary>Game configs of the attached Hammer and the one that applies to the open map (or <paramref name="configName"/>).</summary>
     public Selection Select(string? configName = null)
     {
+        if (target.SavedVmf is not null)
+        {
+            if (target.SavedGameDirectory is not { } dir)
+                return new Selection(null, [], null, "Supply --game-dir with the directory containing gameinfo.txt for model assets.");
+            var config = new HammerGameConfig(Path.GetFileName(dir), [], dir, Path.GetDirectoryName(dir),
+                Path.GetDirectoryName(target.SavedVmf), null, new Dictionary<string, string>());
+            bool matches = configName is null || config.Name.Equals(configName, StringComparison.OrdinalIgnoreCase);
+            return new Selection(Path.Combine(dir, "gameinfo.txt"), [config], matches ? config : null,
+                matches ? null : $"The selected game directory is {config.Name}.");
+        }
         var process = target.Current();
         if (process is null)
             return new Selection(null, [], null, "no Hammer is attached");

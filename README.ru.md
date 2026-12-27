@@ -4,7 +4,9 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Возможности форка** · [Дисплейсменты, ускорение чтения карты и камера Hammer++](docs/terrain-vision.md). Основа — ветка `develop`. Для камеры включи `--adapter`.
+**Terrain & Vision для Source 1** · [Скачать сборку Windows](https://github.com/prolert/Hammer-MCP/releases) · [Быстрый старт на русском](docs/mappers.md#ru) · [Учебная VMF](samples/terrain-lab.vmf)
+
+Редактируйте рельеф, осматривайте сцену в 3D и проверяйте маршрут игрока на своих картах. Запустите CLI с `--vmf` без редактора или подключите Hammer++. Этот форк основан на [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).
 
 <p align="center">
   <b>ИИ-агент видит и правит карты в Valve Hammer Editor — вживую.</b><br>
@@ -14,7 +16,7 @@
 <p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
 
 <p align="center">
-  <a href="https://github.com/EpicMorg/Hammer-MCP/releases"><img alt="release" src="https://img.shields.io/github/v/release/EpicMorg/Hammer-MCP"></a>
+  <a href="https://github.com/prolert/Hammer-MCP/releases"><img alt="Terrain &amp; Vision" src="https://img.shields.io/badge/download-Terrain%20%26%20Vision-14786d"></a>
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6">
   <img alt=".NET" src="https://img.shields.io/badge/.NET-10-512BD4">
   <img alt="MCP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6f42c1">
@@ -293,12 +295,12 @@ src/native/                 C++ инжектор и адаптер (CMake; MSVC 
 
 | Где | Что |
 |---|---|
-| [Релизы на GitHub](https://github.com/EpicMorg/Hammer-MCP/releases) | Скачать (архивы win-x64 / win-x86: `hammer-mcp.exe`, `hammer-mcp-cli.exe`, `native\`) и что нового |
+| [Сборки форка](https://github.com/prolert/Hammer-MCP/releases) | Terrain & Vision для Windows, CLI, приложение, адаптеры и пример карты |
 | [Valve Developer Community](https://developer.valvesoftware.com/wiki/Ru/Hammer_MCP_Server) ([EN](https://developer.valvesoftware.com/wiki/Hammer_MCP_Server)) | Статья об инструменте |
 | [GameBanana](https://gamebanana.com/tools/24946) | Страница инструмента для мапперов |
 | [HL-Lab](https://hl-lab.ru/rus/files_source/Hammer_MCP_Server) | Страница инструмента на русском сайте мапперов Half-Life / Source |
 | [Glama](https://glama.ai/mcp/servers/EpicMorg/Hammer-MCP) | Карточка MCP-сервера и оценка |
-| [Issues](https://github.com/EpicMorg/Hammer-MCP/issues) | Ошибки, неизвестные сборки Hammer ([как сообщить](CONTRIBUTING.md)) |
+| [Issues исходного проекта](https://github.com/EpicMorg/Hammer-MCP/issues) | Только ошибки, воспроизводимые в оригинальной версии EpicMorg |
 
 ## Благодарности и правовое
 

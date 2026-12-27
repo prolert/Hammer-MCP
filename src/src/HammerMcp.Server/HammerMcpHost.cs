@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.Versioning;
 using HammerMcp.Core.Maps;
 using HammerMcp.Core.Registry;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Server;
 
 namespace HammerMcp.Server;
 
@@ -32,15 +34,60 @@ public static class HammerMcpHost
         var mcp = services
             .AddMcpServer(mcp =>
             {
-                mcp.ServerInfo = new() { Name = "hammer-mcp", Version = typeof(HammerMcpHost).Assembly.GetName().Version?.ToString(3) ?? "0" };
-                mcp.ServerInstructions = AgentInstructions.Text;
+                var assembly = typeof(HammerMcpHost).Assembly;
+                var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+                mcp.ServerInfo = new() { Name = "hammer-mcp", Version = version ?? assembly.GetName().Version?.ToString(3) ?? "0" };
+                mcp.ServerInstructions = target.SavedVmf is null ? AgentInstructions.Text :
+                    "One saved Source 1 VMF. No running editor is needed. Ignore autosaves. Start with hammer_status, " +
+                    "map_summary and terrain_inspect. Preview with terrain_preview. " +
+                    (options.Mode == McpMode.Basic ? "Read-only." :
+                    "Use each new token for the next stroke, validate, then terrain_apply to write a new copy. " +
+                    "The original remains the input until the server restarts with a different --vmf.");
             })
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, cancellationToken) =>
             {
                 using var operation = target.BeginOperation();
                 return await next(request, cancellationToken);
-            }))
-            .WithTools(new VisionTools(target))
+            }));
+
+        mcp.WithTools(new MapMemoryTools(target) { AllowWrites = options.AllowsShell });
+        var scene = new SceneTools(target, gameData);
+        mcp.WithTools(scene).WithTools(new SceneReviewTools(target, gameData, scene))
+            .WithTools(new PlayerRouteTools(target));
+        var placement = new PlacementTools(target, gameData);
+        if (options.AllowsShell)
+            mcp.WithTools(placement);
+        else
+            mcp.WithTools(new[] { McpServerTool.Create(placement.DetectFloating) });
+
+        if (target.SavedVmf is not null)
+        {
+            // Keep the advertised API usable without a process, game config, adapter or editor permissions.
+            var status = new StatusTools(registry, target, options, log);
+            var map = new MapTools(target, gameData);
+            var terrain = new TerrainTools(target, new BrushTools(target, log), registry, gameData, log);
+            mcp.WithTools(new[]
+            {
+                McpServerTool.Create(status.Status), McpServerTool.Create(status.MapSummary), McpServerTool.Create(status.ListEntities),
+                McpServerTool.Create(map.GetEntity), McpServerTool.Create(map.GetEntities), McpServerTool.Create(map.FindIo),
+                McpServerTool.Create(map.CheckBrushOverlaps), McpServerTool.Create(map.CheckCubemaps)
+            });
+            if (target.SavedGameDirectory is not null)
+            {
+                var assets = new CompileTools(target, gameData);
+                mcp.WithTools(new[] { McpServerTool.Create(map.GameConfigs), McpServerTool.Create(map.CheckModelClipping),
+                    McpServerTool.Create(assets.CheckAssets), McpServerTool.Create(assets.FindAssets) });
+            }
+            if (options.Mode == McpMode.Basic)
+                return mcp.WithTools(new[]
+                {
+                    McpServerTool.Create(terrain.Inspect), McpServerTool.Create(terrain.Neighbors), McpServerTool.Create(terrain.Gaps),
+                    McpServerTool.Create(terrain.Validate), McpServerTool.Create(terrain.Preview)
+                });
+            return mcp.WithTools(terrain);
+        }
+
+        mcp.WithTools(new VisionTools(target))
             .WithTools<StatusTools>()
             .WithTools<LiveTools>()
             .WithTools<MapTools>();

@@ -50,6 +50,12 @@ jobs:
         run: |
           foreach ($rid in "win-x64", "win-x86") {
             Copy-Item README.md, README.ru.md, CHANGELOG.md, CHANGELOG.ru.md, LICENSE, THIRD-PARTY-NOTICES.md publish-$rid/
+            New-Item -ItemType Directory -Force publish-$rid/docs/media, publish-$rid/samples | Out-Null
+            Copy-Item docs/mappers.md, docs/terrain-vision.md publish-$rid/docs/
+            Copy-Item docs/media/terrain-lab.png, docs/media/hammer-mcp-red-green-v2.png publish-$rid/docs/media/
+            Copy-Item samples/terrain-lab.vmf publish-$rid/samples/
+            dotnet run --file src/tests/TerrainFileSmoke.cs -- publish-$rid/hammer-mcp-cli.exe samples/terrain-lab.vmf
+            if ($LASTEXITCODE -ne 0) { throw "File mode failed for $rid" }
             Compress-Archive -Path publish-$rid/* -DestinationPath "hammer-mcp-${{ github.ref_name }}-$rid.zip"
           }
       - name: GitHub release

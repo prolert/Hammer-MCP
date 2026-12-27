@@ -36,6 +36,8 @@ jobs:
           Get-ChildItem ../publish-check/native | Format-Table Name, Length
       - name: Test
         run: dotnet test --solution HammerMcp.sln -c Release --no-build
+      - name: Stdio VMF smoke test
+        run: dotnet run --file tests/TerrainFileSmoke.cs -- src/HammerMcp.Cli/bin/Release/net10.0-windows/hammer-mcp-cli.exe ../samples/terrain-lab.vmf
 
   native:
     # reference build of the injector and adapters with MSVC (Linux builds them with clang-cl + xwin)

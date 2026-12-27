@@ -31,21 +31,21 @@ internal sealed class TerrainLive(HammerTarget target, HammerProcess process, Ha
         return text;
     }
 
-    internal static string WriteNew(string path, string text, string label)
+    internal static string WriteNew(string path, string text, string label, Encoding? encoding = null)
     {
         var dir = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(path)!, "generated"));
         if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("The generated directory must not redirect elsewhere.");
         var file = Path.Combine(dir.FullName, $"terrain_{label}_{Guid.NewGuid():N}.vmf");
         using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        using var writer = new StreamWriter(stream, new UTF8Encoding(false, true));
+        using var writer = new StreamWriter(stream, encoding ?? new UTF8Encoding(false, true));
         writer.Write(text);
         return file;
     }
 
     internal static VmfBrushSnapshot Brushes(string text) => VmfBrushSnapshot.Parse(new StringReader(text));
 
-    public TerrainApplied Apply(string text, string edited, TerrainDocument expected, int[] brushIds,
+    public TerrainApplied Apply(string text, string edited, IReadOnlyDictionary<int, TerrainFace> expected, int[] brushIds,
         string copy, bool live, bool openCopy)
     {
         // Go to Brush ID centers the camera inside the brush. Return to the viewpoint the
@@ -92,7 +92,7 @@ internal sealed class TerrainLive(HammerTarget target, HammerProcess process, Ha
             or OperationCanceledException or System.Text.Json.JsonException or FormatException or ArgumentException;
     }
 
-    private TerrainApplied ApplyCore(string text, string edited, TerrainDocument expected, int[] brushIds,
+    private TerrainApplied ApplyCore(string text, string edited, IReadOnlyDictionary<int, TerrainFace> expected, int[] brushIds,
         string copy, bool live, bool openCopy)
     {
         var pasted = false;
@@ -132,7 +132,7 @@ internal sealed class TerrainLive(HammerTarget target, HammerProcess process, Ha
             var actual = TerrainDocument.Parse(now);
             foreach (var src in originals)
             {
-                var wanted = expected.Faces.Values.Where(f => f.BrushId == src.Id).ToArray();
+                var wanted = expected.Values.Where(f => f.BrushId == src.Id).ToArray();
                 var candidates = added.Where(b => b.EntityId is null && !b.Hidden && b.Faces.Length == src.Faces.Length &&
                     b.Faces.Count(f => f.HasDisplacement) == wanted.Length && wanted.Length > 0 &&
                     wanted.All(f => actual.Faces.Values.Count(p => p.BrushId == b.Id && TerrainPatch.Equivalent(f, p)) == 1)).ToList();

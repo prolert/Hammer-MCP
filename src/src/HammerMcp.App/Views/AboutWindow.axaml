@@ -10,11 +10,12 @@
         <DockPanel>
             <Image DockPanel.Dock="Left" Source="/Resources/hammer-mcp-red-48.png" Width="48" Height="48" VerticalAlignment="Top" Margin="0,0,12,0" />
             <StackPanel Spacing="2">
-                <TextBlock Text="Hammer MCP Server" FontWeight="Bold" />
+                <TextBlock Text="Hammer MCP · Terrain &amp; Vision" FontWeight="Bold" />
                 <TextBlock x:Name="labelVersion" />
                 <TextBlock x:Name="labelLicense" />
                 <StackPanel Orientation="Horizontal" Spacing="12">
-                    <HyperlinkButton Content="Sources" NavigateUri="https://github.com/EpicMorg/Hammer-MCP" />
+                    <HyperlinkButton Content="Fork" NavigateUri="https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision" />
+                    <HyperlinkButton Content="Upstream" NavigateUri="https://github.com/EpicMorg/Hammer-MCP" />
                     <HyperlinkButton Content="EpicMorg" NavigateUri="https://epicm.org" />
                 </StackPanel>
             </StackPanel>

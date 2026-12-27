@@ -14,6 +14,10 @@ namespace HammerMcp.Server;
 [SupportedOSPlatform("windows")]
 public sealed class HammerTarget
 {
+    /// <summary>One input chosen at CLI startup. No editor discovery or client-supplied path changes.</summary>
+    public string? SavedVmf { get; init; }
+    public string? SavedGameDirectory { get; init; }
+
     private int? _attachedPid;
     private long? _attachedStartedUtcTicks;
     private readonly object _attachmentLock = new();
@@ -119,6 +123,8 @@ public sealed class HammerTarget
     /// </summary>
     public (string? Path, string Source) MapSource(bool fromAutosave)
     {
+        if (SavedVmf is { } vmf)
+            return (File.Exists(vmf) ? vmf : null, "saved VMF (file mode)");
         var process = Current();
         var map = process?.OpenMapPath;
         if (process is null || map is null || !File.Exists(map))

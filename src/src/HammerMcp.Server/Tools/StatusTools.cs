@@ -18,6 +18,11 @@ public sealed class StatusTools(HammerRegistry registry, HammerTarget target, Ha
     [Description("Which Hammer the server works with (process, exe, known build), which map is open, its saved mapversion, and what the agent may do (mode). Also: agentPaused (the user paused you in Hammer - no edits until resumed) and userRequests (what the user wrote to you in Hammer's MCP > Chat - do it, and answer with say_to_user). Call it at the start and between steps.")]
     public HammerStatus Status()
     {
+        if (target.SavedVmf is { } path)
+            return new HammerStatus(Running: false, Mode: "File", LiveEdits: false, OpenMap: path,
+                SavedMapVersion: MapVersion(path), Note: !File.Exists(path) ? "The input VMF is missing."
+                    : options.Mode == McpMode.Basic ? "Read-only VMF. No editor connected."
+                    : "Saved VMF only. Terrain edits go to new copies in generated/. No editor connected.");
         var process = target.Current();
         if (process is null)
             return new HammerStatus(Running: false, Mode: options.Mode.ToString(), LiveEdits: false,

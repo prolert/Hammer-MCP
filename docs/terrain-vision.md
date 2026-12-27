@@ -1,4 +1,6 @@
-# Hammer++ terrain and vision
+# Source 1 terrain and vision
+
+Start with the [mapper guide](mappers.md) for a Windows download, client configuration and a map with two adjacent grids. Use `--stdio --vmf FILE` for copy-only editing without an editor. The following sections describe the optional editor connection and the terrain workflow shared by both modes.
 
 This fork extends the C# server and CLI on the develop branch. The tray app and CLI expose the same terrain commands in Auto or Shell mode. The clipboard and camera are local to the editor session. Do not share a mutable session with another agent.
 
@@ -29,7 +31,7 @@ Start with `hammer_status`. Check the process ID, family, full VMF path, saved m
 
 ## 4. Stage and review
 
-Use the most recently returned token on every change. Calls can operate on arrays of sides. This example uses illustrative IDs and coordinates. Substitute IDs from the current inspection.
+Use the most recently returned token on every change. Calls can operate on arrays of sides. This example uses the included terrain lab. Substitute IDs and positions from the current inspection on another map.
 
 | Call | Arguments |
 | --- | --- |
@@ -38,7 +40,7 @@ Use the most recently returned token on every change. Calls can operate on array
 | `terrain_paint_alpha` | `{"token":"T1","sideIds":[45],"center":[96,96,0],"radius":212,"alpha":255}` |
 | `terrain_preview` | `{"sideIds":[45,52],"view":"isometric","playerClip":true}` |
 | `terrain_validate` | `{}` |
-| `terrain_apply` | `{"token":"T2","live":true,"allowClipboardOverwrite":true,"openCopy":true}` |
+| `terrain_apply` | `{"token":"T2","live":false}` |
 
 Sculpt modes are raise, lower, smooth and flatten. Falloff choices are smooth, linear, constant and gaussian. Borders are protected by default. Alpha is 0..255. `terrain_set_vertices` accepts exact addresses with XYZ and/or alpha. `terrain_sew` handles reversed edges, mixed powers and partial seams. Limit movement with `maxMove`, optionally set `sewAlpha=true` and choose average, source or target as anchor.
 
@@ -50,7 +52,7 @@ Preview PNGs compare original and proposed surfaces in isometric, perspective, t
 
 ## 5. Apply
 
-The server rechecks the document and surface, round-trips the proposed grids, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Without explicit clipboard consent the result is a separate file. Setting `openCopy=true` opens that file on fallback.
+The server rechecks the document and surface, reparses every changed solid, checks all seams, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Check `source` and `copyOnly` after inspection. Only a supported Hammer++ live session can use `live=true` with `allowClipboardOverwrite=true` to replace brushes. Setting `openCopy=true` opens a fallback copy in that session. File-only mode ignores these three options.
 
 | Mode | Meaning |
 | --- | --- |

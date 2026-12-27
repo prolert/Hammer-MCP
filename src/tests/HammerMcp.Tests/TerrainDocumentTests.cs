@@ -146,6 +146,33 @@ public class TerrainDocumentTests
         return text.Replace("}\n}\nside", "    triangle_tags\n    {\n" + rows + "    }\n    allowed_verts { \"10\" \"-1 -1 -1 -1 -1 -1 -1 -1 -1 -1\" }\n}\n}\nside", StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void IncrementalRoundTripMatchesFullParseAcrossSolidSizeChanges()
+    {
+        string Extra(int delta) => Fixture(offsets: false)
+            .Replace("\"id\" \"12\"", $"\"id\" \"{12 + delta}\"")
+            .Replace("\"id\" \"14\"", $"\"id\" \"{14 + delta}\"");
+        var doc = TerrainDocument.Parse(StandardFixture() + "\n" + Extra(100) + "\n" + Extra(200));
+        var last = doc.Faces[214];
+        var points = (Vector3[])last.Points.Clone();
+        points[12].Z += 8;
+        var edits = new Dictionary<int, TerrainFace>
+        {
+            [214] = last with { Points = points },
+            [14] = TerrainDocument.Resample(doc.Faces[14], 3)
+        };
+        var (text, faces) = doc.RenderChecked(edits);
+        Assert.Equal(doc.Render(edits), text);
+        var full = TerrainDocument.Parse(text);
+        Assert.Equal(3, faces.Count);
+        Assert.Same(doc.Faces[114], faces[114]);
+        foreach (var face in full.Faces.Values)
+        {
+            Assert.True(TerrainPatch.Equivalent(face, faces[face.SideId], 0));
+            Assert.Equal(face.Alpha, faces[face.SideId].Alpha);
+        }
+    }
+
     private static string Fixture(bool offsets = true, bool vertices = true)
     {
         var s = new StringBuilder("// Keep this map byte-for-byte, including unusual spacing.\nworld\n{\n\"id\" \"1\"\nsolid\n{\n\"id\" \"12\"\nside\n{\n\"id\" \"14\"\n\"plane\" \"(20 40 8) (100 40 8) (100 0 8)\"\n\"material\" \"test/blend\"\n");
