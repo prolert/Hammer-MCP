@@ -4,7 +4,7 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.4) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.4/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.4/samples/terrain-lab.vmf)
+**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.5) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.5/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.5/samples/terrain-lab.vmf)
 
 This fork adds 3D inspection, terrain brushes, PLAYERCLIP generation and route checks. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
 
