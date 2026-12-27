@@ -18,8 +18,11 @@ public sealed record TerrainVertex(int SideId, int Row, int Column, float[]? Pos
 public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes, HammerRegistry registry, GameData data, ActivityLog log)
 {
     private sealed record Binding(int Pid, nint Window, string Path, long Size, long Written, int? Version, bool LiveAvailable);
-    private sealed record Workspace(Binding Bound, TerrainDocument Source, TerrainDraft Draft, bool Live, Encoding Encoding)
+    private sealed record Workspace(Binding Bound, TerrainDocument? Vmf, TerrainDraft Draft, bool Live, Encoding Encoding,
+        NativeTerrain? Native = null)
     {
+        public TerrainDocument Source => Vmf ?? throw new InvalidOperationException("This workspace has no VMF export.");
+        public IReadOnlyDictionary<int, TerrainFace> Baseline => Native?.Faces ?? Source.Faces;
         public TerrainSeamAnalysis? Index { get; set; }
         public TerrainSeamAnalysis Analysis => Index ??= TerrainSeams.Analyze(Draft.Current);
     }
@@ -41,7 +44,8 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
     private static Vector3 V(float[] xyz) => xyz is { Length: 3 } && xyz.All(float.IsFinite) ? new(xyz) :
         throw new ArgumentException("Expected [x,y,z] with finite coordinates.");
     private static bool Recoverable(Exception e) => e is InvalidDataException or IOException or InvalidOperationException
-        or UnauthorizedAccessException or ArgumentException or KeyNotFoundException or FormatException or NotSupportedException or OverflowException;
+        or UnauthorizedAccessException or ArgumentException or KeyNotFoundException or FormatException or NotSupportedException or OverflowException
+        or TimeoutException or System.Text.Json.JsonException or OperationCanceledException;
 
     private (Binding Bound, TerrainLive? Editor) Bind()
     {
@@ -60,9 +64,13 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
         nint document = 0;
         if (version is not null && process is { HasShellChannel: true } p && IsPlusPlus(p))
         {
-            var window = new HammerBrushWindow(p);
+            var known = _current?.Native != null ? _current.Bound : _preview?.Bound;
+            var window = target.Adapter?.CanUseTerrain == true && known != null && known.Pid == p.ProcessId &&
+                string.Equals(known.Path, path, StringComparison.OrdinalIgnoreCase)
+                ? HammerBrushWindow.ForNativeTerrain(p, known.Window)
+                : new HammerBrushWindow(p);
             document = window.Document;
-            editor = new(target, p, window, path);
+            editor = new(target, p, window, path, start => _metrics.Record("VMF export", start));
         }
         return (new(process?.ProcessId ?? 0, document, path, file.Length, file.LastWriteTimeUtc.Ticks,
             version, editor is not null), editor);
@@ -96,33 +104,61 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
         return current;
     }
 
-    private object Run(Func<object> action)
+    private object Run(Func<object> action, [System.Runtime.CompilerServices.CallerMemberName] string operation = "")
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         lock (Gate)
         {
             try { return action(); }
             catch (Exception e) when (Recoverable(e)) { return new { ok = false, error = e.Message }; }
+            finally { _metrics.Record(operation, started); }
         }
     }
 
     [McpServerTool(Name = "terrain_inspect", Destructive = false)]
-    [Description("Inspect Source 1 displacement grids. On supported Hammer++ live=true exports once including unsaved edits. Otherwise reads the saved VMF only. Check source and liveAvailable. Reuses the snapshot until refresh=true. Returns a revision token for staging. Optional center [x,y,z] and radius filter grid bounds, sideIds filters faces. vertices=true returns XYZ and alpha per vertex. No map changes.")]
+    [Description("Inspect Source 1 displacement grids. Defaults to native live grids in Auto with the matching Hammer++ adapter. Checks for new grid data on each clean native read. Staged edits stay local until terrain_sync. Use native=false for legacy VMF export or live=false for the saved file. Legacy snapshots are cached until refresh=true. Returns a revision token for staging. Optional center [x,y,z] and radius filter grid bounds, sideIds filters faces. vertices=true returns XYZ and alpha per vertex. No map changes.")]
     public object Inspect(int[]? sideIds = null, float[]? center = null, float radius = 512, bool vertices = false,
-        int offset = 0, int limit = 32, bool live = true, bool refresh = false) => Run(() =>
+        int offset = 0, int limit = 32, bool live = true, bool refresh = false, bool? native = null, int[]? brushIds = null) =>
+        Run(() => InspectCore(sideIds, center, radius, vertices, offset, limit, live, refresh, native, brushIds));
+
+    private object InspectCore(int[]? sideIds, float[]? center, float radius, bool vertices, int offset, int limit,
+        bool live, bool refresh, bool? native, int[]? brushIds, int? boostSeconds = null)
     {
+        if (boostSeconds is < 0 or > 30) throw new ArgumentException("Use boostSeconds 0..30.");
         var (bound, editor) = Bind();
+        bool useNative = native ?? (live && editor != null && (_current is { Live: true } && _current.Bound == bound
+            ? _current.Native != null : target.Adapter?.CanUseTerrain == true));
+        if (useNative && (!live || editor == null || target.Adapter?.CanUseTerrain != true))
+            throw new InvalidOperationException("Native terrain requires Hammer++ 8873 x64 with the current adapter and Auto mode. Use native=false for ordinary inspection.");
         live &= editor is not null;
-        if (refresh || _current is null || _current.Bound != bound || _current.Live != live)
+        if (refresh || useNative && _current?.Draft.ChangedCount == 0 || _current is null || _current.Bound != bound || _current.Live != live || (_current.Native != null) != useNative)
         {
             if (_current?.Draft.ChangedCount > 0) throw new InvalidOperationException("Apply or discard staged changes first.");
-            var (text, encoding) = live ? (editor!.Capture(), new UTF8Encoding(false, true)) : ReadSaved(bound.Path);
-            var terrain = TerrainDocument.Parse(text);
-            if (Bind().Bound != bound) throw new InvalidOperationException("Document changed during inspection.");
-            _current = new(bound, terrain, new(terrain.Faces.Values), live, encoding);
+            if (useNative)
+            {
+                var old = _current?.Bound == bound ? _current.Native : null;
+                var frame = ReadNative(bound, _preview?.Bound == bound ? _preview.Value.Frame : old, boostSeconds ?? -1);
+                if (old?.Revision != frame.Revision) _current = NativeWorkspace(bound, frame);
+                _preview = (bound, frame);
+            }
+            else
+            {
+                var (text, encoding) = live ? (editor!.Capture(), new UTF8Encoding(false, true)) : ReadSaved(bound.Path);
+                var terrain = TerrainDocument.Parse(text);
+                if (Bind().Bound != bound) throw new InvalidOperationException("Document changed during inspection.");
+                _current = new(bound, terrain, new(terrain.Faces.Values), live, encoding);
+            }
         }
-        var state = _current;
+        var state = _current!;
         var draft = state.Draft;
-        IEnumerable<TerrainFace> faces = sideIds is null ? draft.Current : Select(state, sideIds);
+        IEnumerable<TerrainFace> faces = sideIds != null ? Select(state, sideIds) :
+            state.Native != null && draft.ChangedCount == 0 ? state.Native.Faces.Values : draft.Current;
+        if (brushIds != null)
+        {
+            if (brushIds.Length is < 1 or > 8192) throw new ArgumentException("Supply 1..8192 brush IDs.");
+            var ids = brushIds.ToHashSet();
+            faces = faces.Where(f => ids.Contains(f.BrushId));
+        }
         var c = center == null ? (Vector3?)null : V(center);
         if (offset < 0 || limit < 1 || !float.IsFinite(radius) || radius < 0)
             throw new ArgumentException("offset and radius must be nonnegative and limit positive.");
@@ -133,7 +169,11 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
         {
             ok = true,
             token = draft.Token,
-            source = live ? "live snapshot" : "saved VMF",
+            source = useNative ? "native grids" : live ? "live snapshot" : "saved VMF",
+            nativeAvailable = editor != null && target.Adapter?.CanUseTerrain == true,
+            nativeRead = useNative ? _lastRead : null,
+            nativeRevision = state.Native?.Revision,
+            paintHit = useNative && draft.ChangedCount == 0 ? _paintHit : null,
             bound.LiveAvailable,
             directCandidate = live && target.Adapter is { Connected: true, CanMoveCamera: true,
                 Hello: { Build: TerrainLive.PaintBuild } hello } && hello.Pid == bound.Pid,
@@ -151,6 +191,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                 x.face.Material,
                 x.face.Power,
                 x.face.Size,
+                nativeEditable = state.Native?.CanPaint(x.face.SideId),
                 min = XYZ(x.lo),
                 max = XYZ(x.hi),
                 alphaRange = new[] { x.face.Alpha.Min(), x.face.Alpha.Max() },
@@ -164,7 +205,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                 }) : null
             })
         };
-    });
+    }
 
     private static TerrainFace[] Select(Workspace s, int[] ids)
     {
@@ -304,12 +345,18 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
     public object Vertices(string token, TerrainVertex[] vertices, float maxMove = 64) => Run(() =>
     {
         var s = Get(token);
-        if (vertices is not { Length: > 0 and <= 250000 } || maxMove < 0 || !float.IsFinite(maxMove))
+        return Stage(s, PlanVertices(s.Draft.Face, vertices, maxMove));
+    });
+
+    private static List<TerrainFace> PlanVertices(Func<int, TerrainFace> read, TerrainVertex[] vertices, float maxMove)
+    {
+        if (vertices is not { Length: > 0 and <= 250000 } || vertices.Any(x => x == null) ||
+            maxMove < 0 || !float.IsFinite(maxMove))
             throw new ArgumentException("Supply 1..250000 vertices and a nonnegative movement limit.");
         var changed = new List<TerrainFace>();
         foreach (var group in vertices.GroupBy(x => x.SideId))
         {
-            var f = s.Draft.Face(group.Key);
+            var f = read(group.Key);
             var p = (Vector3[])f.Points.Clone();
             var a = (float[])f.Alpha.Clone();
             var seen = new HashSet<int>();
@@ -325,8 +372,8 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
             }
             changed.Add(f with { Points = p, Alpha = a });
         }
-        return Stage(s, changed);
-    });
+        return changed;
+    }
 
     [McpServerTool(Name = "terrain_power", Destructive = false)]
     [Description("Stage a power 2, 3 or 4 resampling for selected standard displacement grids. Review topology and neighboring edges before applying.")]
@@ -361,7 +408,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                 var ids = sideIds ?? s.Draft.Changes.Keys.ToArray();
                 var current = Select(s, ids);
                 if (current.Length > 256) throw new ArgumentException("Preview a local region of at most 256 faces.");
-                var before = ids.Select(i => s.Source.Faces[i]).ToArray();
+                var before = ids.Select(i => s.Baseline[i]).ToArray();
                 var clip = playerClip ? TerrainPreview.BuildPlayerClipOverlays(s.Bound.Path, current) : null;
                 var png = TerrainPreview.Render(before, current, view, size, clip);
                 return new()
@@ -378,7 +425,7 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
     }
 
     [McpServerTool(Name = "terrain_apply", Destructive = true)]
-    [Description("Commit a staged revision to a new verified VMF in generated/. For one native Hammer++ dab use direct=true alone (live snapshot, camera adapter, idle editor, standard Add filters). Temporarily moves camera, changes face selection, retains brush/side IDs, one Undo. Falls back only to a copy. Separately, allowClipboardOverwrite=true with live=true permits brush replacement, new IDs, Paste and Delete per original. openCopy switches tabs on fallback. Never saves original. Check mode. inspect means STOP, do not repeat.")]
+    [Description("Use direct=true on native grids for a validated multi-face Hammer++ batch with unchanged IDs and one native Undo. Does not export, move camera, change selection or restore a minimized window. Native refusals never replace brushes. Default writes a checked VMF copy in generated/ (live exports require a restored window). Legacy live snapshots allow a single direct dab with camera movement or explicit allowClipboardOverwrite=true replacement with new IDs. Never saves original. On mode=inspect stop and review the editor before doing anything else.")]
     public TerrainApplied Apply(string token, bool live = true, bool allowClipboardOverwrite = false, bool openCopy = false,
         bool direct = false)
     {
@@ -393,9 +440,12 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
             }
             if (direct && (!live || allowClipboardOverwrite || openCopy))
                 return Refuse("Use direct=true with live=true, allowClipboardOverwrite=false and openCopy=false.");
+            if (state.Native != null && (allowClipboardOverwrite || openCopy))
+                return Refuse("Native sessions never replace brushes or switch tabs. Use direct=true or request a VMF copy.");
             bool replace = !direct && state.Bound.LiveAvailable && live && allowClipboardOverwrite;
             openCopy &= state.Bound.LiveAvailable && !direct;
-            string detail = direct ? "write a separate VMF and attempt one native paint dab (moves camera and selects face, same IDs)" :
+            string detail = direct && state.Native != null ? $"paint {state.Draft.ChangedCount} displacement(s), one native Undo, no file or clipboard changes" :
+                direct ? "write a separate VMF and attempt one native paint dab (moves camera and selects face, same IDs)" :
                 replace ? "replace terrain in Hammer (new IDs, clipboard overwritten) and write a separate VMF" :
                 "write a separate terrain VMF" + (openCopy ? " and open it" : "");
             return target.Changes.Run($"Terrain on {Path.GetFileName(state.Bound.Path)}: {detail}", () =>
@@ -405,8 +455,10 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
                     try
                     {
                         if (Get(token) != state) return Refuse("Draft changed before approval.");
+                        long started = System.Diagnostics.Stopwatch.GetTimestamp();
                         var result = Commit(state, replace, openCopy, direct);
-                        if (result.Ok || result.Mode == "inspect") _current = null;
+                        _metrics.Record("Apply", started);
+                        if (result.Mode == "inspect" || result.Ok && result.Token == null) _current = null;
                         log.Write($"terrain: {result.Mode}, {result.Message}");
                         return result;
                     }
@@ -421,6 +473,11 @@ public sealed partial class TerrainTools(HammerTarget target, BrushTools brushes
     {
         var (bound, editor) = Bind();
         if (bound != s.Bound) throw new InvalidOperationException("The selected document changed.");
+        if (s.Native != null && editor != null)
+        {
+            if (direct) return CommitNative(s);
+            return CopyNative(s, editor);
+        }
         var changes = s.Draft.Changes;
         var path = bound.Path;
         string text;

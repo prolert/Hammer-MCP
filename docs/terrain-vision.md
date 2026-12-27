@@ -13,7 +13,7 @@ hammer-mcp-cli.exe --stdio --pid 1234 --adapter
 hammer-mcp-cli.exe --stdio --auto --adapter
 ```
 
-Choose one command. With `--auto` the CLI waits for a single eligible editor, stays attached to that process and follows the same installation after a restart. An explicit PID never follows a recycled process ID. The CLI's optional `--adapter` flag connects the existing native adapter on supported standalone builds. Use the matching native folder from the same upstream build, or build it as documented in the project README. No new native entry points are needed. Omit the adapter for shell-only editing.
+Choose one command. With `--auto` the CLI waits for a single eligible editor, stays attached to that process and follows the same installation after a restart. An explicit PID never follows a recycled process ID. The CLI's optional `--adapter` flag connects the existing native adapter on supported standalone builds. Keep the matching native folder from this release. Native terrain uses the adapter in Auto mode and is gated by editor build and DLL fingerprint. Omit the adapter for shell-only editing.
 
 Start with `hammer_status`. Check the process ID, family, full VMF path, saved map version, shell channel and live edit permission. Use a disposable document for first use. Never drive dialogs while someone is working in the same editor.
 
@@ -23,9 +23,9 @@ Start with `hammer_status`. Check the process ID, family, full VMF path, saved m
 - `hammer_pick` intersects a camera ray with saved brush and displacement triangles. At the center no FOV is needed. Off-center coordinates are normalized to 0..1 and require the actual horizontal FOV and viewport aspect ratio. Props and unsaved geometry are excluded.
 - `selection_inspect` resolves live selected solids to unique saved IDs, face lists and coordinates. Ambiguous selections are reported. Camera and selection features need an adapter with the corresponding capabilities.
 
-## 3. Read once
+## 3. Choose a terrain source
 
-`terrain_inspect` creates a snapshot and returns a token. The default live export captures unsaved geometry and can briefly open a file dialog. Pass `live=false` for the saved file. Pass `refresh=true` to recapture after editor changes. Filter by side IDs or center and radius. Set `vertices=true` to get world position, base position and alpha. Addresses use zero-based row and column. The response is paged.
+With `hammer_status.adapter.nativeTerrain=true`, use `terrain_live` or the default `terrain_inspect` for current grids. A clean native session refreshes on each inspection. A staged draft stays local until `terrain_sync`. Use `native=false` for the legacy live export and `live=false` for the saved file. Legacy and file sessions reuse the snapshot until `refresh=true`. Filter by brush IDs, side IDs or center and radius. Set `vertices=true` to get world position, base position and alpha. Addresses use zero-based row and column. The response is paged.
 
 `terrain_neighbors` reports adjoining full and partial edges. `terrain_find_gaps` filters by XYZ and optional alpha tolerances. Base-edge matches can be intentional openings. Inspect the location before sewing.
 
@@ -52,25 +52,31 @@ Preview PNGs compare original and proposed surfaces in isometric, perspective, t
 
 ## 5. Apply
 
-### One direct dab
+### Native batch on Hammer++ 8873 x64
+
+Start with `terrain_live`. Check the target IDs and `nativeEditable` for each face. To review, stage several edits with their successive tokens, run `terrain_preview` and `terrain_validate`, then `terrain_apply` with `direct=true`. For an immediate transaction use `terrain_commit_batch` on a clean token. [Example, safety limits, manual edits and measurements](native-terrain.md).
+
+Native direct writes leave the document unsaved. They preserve brush and side IDs with one native Undo and no clipboard use. No automatic backup VMF is exported. If a changed power or unsupported owner requires a copy, use `terrain_apply` with `live=false` on the staged draft. Export of unsaved data requires an unminimized editor. For saved data only, start from `terrain_inspect(live=false)`.
+
+### Legacy single dab via a visible paint tool
 
 1. Use a saved VMF, Hammer++ 8873 x64 (`hpp-gmod-8873-x64`), its stock displacement filters, the camera adapter, and exactly one visible 3D pane at least 240×180. Clear the selection and close face tools. Keep Hammer idle. The operation temporarily aims the camera, changes face selection and may recenter 2D panes. The server attempts to restore the 3D pose.
-2. Run `terrain_inspect` with `{"live":true,"refresh":true,"vertices":true,"sideIds":[45]}` on the sample. Confirm `source="live snapshot"` and `directCandidate=true`. The latter checks adapter eligibility only. Use the returned token.
+2. Run `terrain_inspect` with `{"live":true,"native":false,"refresh":true,"vertices":true,"sideIds":[45]}` on the sample. Confirm `source="live snapshot"` and `directCandidate=true`. The latter checks adapter eligibility only. Use the returned token.
 3. Stage `terrain_dab` with `{"token":"T","sideId":45,"row":4,"column":4,"channel":"z","amount":16,"size":3}`. Zero-based indices address the current grid. Signed x/y/z amounts are limited to ±128 HU and alpha to ±255. Add brush sizes 1, 3, 5 and 7 affect at most 1, 5, 13 and 25 vertices. All must be interior. Each step away from the center halves the weight. Alpha clamps at 0 and 255.
 4. Preview and validate. Use `terrain_apply` with `{"token":"T2","direct":true}` and the new token. This mode excludes clipboard replacement, opening a copy and `live=false`. A single representable dab staged by other tools also works. Arbitrary vertex batches, edge sewing and power changes use the separate copy. A direct attempt never falls back to replacement.
 5. Check the mode. The server checks the center ray against exported brush geometry, verifies the active document, pane and paint settings, then sends one paint click. Point entities, props and user input can interfere with selection. The server re-exports and checks grids, IDs and painted solid metadata. A mismatch after dispatch requires manual inspection. No automatic Undo is sent.
 
 ### Output modes
 
-The server rechecks the document and surface, reparses every changed solid, checks all seams, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Check `source` and `copyOnly` after inspection. Only a supported Hammer++ live session can use `live=true` with `allowClipboardOverwrite=true` to replace brushes. Setting `openCopy=true` opens a fallback copy in that session. File-only mode ignores these three options.
+For copy output and the legacy paint and replacement modes, the server rechecks the document and surface, reparses every changed solid, checks all seams, then creates a unique full VMF in a sibling `generated` directory. It never writes over the open VMF. Check `source` and `copyOnly` after inspection. Only a supported Hammer++ live session can use `live=true` with `allowClipboardOverwrite=true` to replace brushes. Setting `openCopy=true` opens a fallback copy in that session. File-only mode ignores these three options.
 
 | Mode | Meaning |
 | --- | --- |
-| `direct` | One native paint dab. Original brush and side IDs, no clipboard use. The unsaved dab takes one Hammer Undo. |
+| `direct` | A native grid batch or one legacy dab. Original brush and side IDs, no clipboard use. One Hammer Undo. |
 | `live` | Hammer++ pasted verified replacements at original coordinates and removed originals. Use the returned brush and displacement side ID mapping and inspect the new grids. The document remains unsaved. |
 | `copy`, `copy-open` | The full file preserves original IDs. Check the message and use the returned path. A saved-file copy excludes unsaved edits. |
 | `refused` | Resolve stale state or validation issues before applying. |
-| `inspect` | Stop. A paint click or paste may have completed. Review the active map, the returned file and Hammer's undo history. Never retry automatically. |
+| `inspect` | Stop. A native edit, paint click or paste may have completed. Review the active map, the returned file and Hammer's undo history. Never retry automatically. |
 
 ### Clipboard replacement only
 
@@ -78,7 +84,7 @@ Live editing uses standard editor commands. It replaces the editor clipboard, ch
 
 ## 6. Verify
 
-To exercise real paint and Undo, open a fresh disposable copy of `samples/terrain-lab.vmf` in the supported editor. Append `--paint-lab` to the command below, using the matching PID and absolute path. This explicitly enables the adapter, paints two grids, checks each Undo and leaves safety copies in `generated/`. Run it on the editor's desktop. Use an isolated test session.
+For the native batch and history test, see [native verification](native-terrain.md#verification). To exercise the legacy paint tool and Undo, open a fresh disposable copy of `samples/terrain-lab.vmf` in the supported editor. Append `--paint-lab` to the command below, using the matching PID and absolute path. This explicitly enables the adapter, paints two grids, checks each Undo and leaves safety copies in `generated/`. Run it on the editor's desktop. Use an isolated test session.
 
 Run the optional stdio lifecycle check on a saved test map using .NET 10. Supply the real CLI path, process ID, VMF path and one displacement side ID. It stages an in-memory edit, checks token rejection, then undoes and discards the draft.
 

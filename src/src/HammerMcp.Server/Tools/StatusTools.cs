@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using HammerMcp.Core.Maps;
 using HammerMcp.Core.Pe;
 using HammerMcp.Core.Registry;
+using HammerMcp.Shell;
 using ModelContextProtocol.Server;
 
 namespace HammerMcp.Server.Tools;
@@ -39,7 +40,8 @@ public sealed class StatusTools(HammerRegistry registry, HammerTarget target, Ha
             UserRequests: Requests(),
             Approval: target.Changes.AskUser ? "ask" : "auto",
             PendingChanges: target.Changes.Count,
-            Adapter: target.Adapter?.Hello is { } a ? new AdapterStatus(a.Adapter, a.Version, a.Build, target.Adapter.CanReadLive, target.Adapter.CanReadCamera) : null,
+            Adapter: target.Adapter?.Hello is { } a ? new AdapterStatus(a.Adapter, a.Version, a.Build, target.Adapter.CanReadLive,
+                target.Adapter.CanReadCamera, target.Adapter.CanUseTerrain) : null,
             ProcessId: process.ProcessId,
             ExePath: process.ExePath,
             Arch: PeHeader.TryRead(process.ExePath)?.Arch,
@@ -47,6 +49,7 @@ public sealed class StatusTools(HammerRegistry registry, HammerTarget target, Ha
             BuildId: build?.Id,
             Family: build?.Family,
             ShellChannel: process.HasShellChannel,
+            Minimized: HammerViewportCapture.IsMinimized(process),
             OpenMap: mapPath,
             SavedMapVersion: mapVersion,
             WindowTitle: process.MainTitle,
@@ -260,6 +263,7 @@ public sealed record HammerStatus(
     string? BuildId = null,
     string? Family = null,
     bool ShellChannel = false,
+    bool Minimized = false,
     string? OpenMap = null,
     int? SavedMapVersion = null,
     string? WindowTitle = null,
@@ -276,4 +280,5 @@ public sealed record HammerStatus(
 
 /// <summary>The injected adapter the server is connected to (Hammer shows an MCP menu).</summary>
 /// <summary>LiveRead and LiveCamera report whether the connected build supports live selection and camera reads.</summary>
-public sealed record AdapterStatus(string Id, string Version, string Build, bool LiveRead = false, bool LiveCamera = false);
+public sealed record AdapterStatus(string Id, string Version, string Build, bool LiveRead = false, bool LiveCamera = false,
+    bool NativeTerrain = false);

@@ -4,6 +4,7 @@
 // layers comes as data (signatures / offsets per build), not as separate DLLs.
 #include "hmcp.h"
 #include "live.h"
+#include "terrain.h"
 #include <sddl.h>
 #include <commctrl.h>
 #include <cstdint>
@@ -201,6 +202,7 @@ constexpr UINT WM_HMCP_LIVE = WM_APP + 0x1E6;   // layer 2 read on the UI thread
 // later, so the request stays alive until both are done and a late one does nothing.
 struct LiveRequest {
     bool camera; std::string id, answer; bool move = false; float view[6]{};
+    std::unique_ptr<terrain::Request> grid;
     std::atomic<int> state{ 0 };   // 0 = waiting, 1 = taken by the UI thread, 2 = given up by the sender
 };
 std::mutex g_liveLock;
@@ -769,6 +771,7 @@ void UpdateMenu() {
 void OnStateChanged() {
     if (g_menu) UpdateMenu();
     auto s = State();
+    terrain::Tick(g_hwnd, !s.connected || s.agent != "active" || s.mode != "Auto");
     static bool wasOn = false;
     bool reconnected = s.connected && !wasOn;
     wasOn = s.connected;
@@ -823,6 +826,7 @@ void OnCommand(UINT id) {
 }
 
 void Uninstall() {
+    terrain::Tick(g_hwnd, true);
     KillTimer(g_hwnd, kTimerId);
     UninstallUi();
     if (HMENU bar = GetMenu(g_hwnd))
@@ -849,8 +853,13 @@ LRESULT CALLBACK HookProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
         int waiting = 0;
         if (!r->state.compare_exchange_strong(waiting, 1)) return 0;
         try {
-            r->answer = EditorBusy()
-                ? "{\"type\":\"error\",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Hammer is loading or saving a map, or a dialog is open in it\"}"
+            const auto state = State();
+            bool inactive = r->grid && (!state.connected || state.agent != "active" || state.mode != "Auto");
+            r->answer = inactive
+                ? "{\"type\":\"refused\",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Native terrain is paused or disconnected\"}"
+                : EditorBusy()
+                ? std::string(r->grid ? "{\"type\":\"refused\"" : "{\"type\":\"error\"") + ",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Hammer is loading or saving a map, or a dialog is open in it\"}"
+                : r->grid ? terrain::Run(g_hwnd, JEsc(r->id), *r->grid)
                 : r->move ? live::SetCamera(r->id, r->view) : r->camera ? live::Camera(r->id) : live::Selection(r->id);
         } catch (...) {
             r->answer = "{\"type\":\"error\",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"the adapter failed to read it\"}";
@@ -873,7 +882,7 @@ LRESULT CALLBACK HookProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, D
         g_subclassed = !RemoveWindowSubclass(hwnd, HookProc, kSubclassId);
         return 1;
     case WM_TIMER:
-        if (wp == kTimerId) { BuildMenu(); return 0; }   // MDI frames swap menus when maps open / close
+        if (wp == kTimerId) { terrain::Tick(hwnd); BuildMenu(); return 0; }   // MDI frames swap menus when maps open / close
         break;
     case WM_COMMAND:
         if (HIWORD(wp) == 0 && LOWORD(wp) >= ID_PAUSE && LOWORD(wp) <= ID_ABOUT) { OnCommand(LOWORD(wp)); return 0; }
@@ -934,7 +943,8 @@ std::string Hello() {
     std::lock_guard l(g_lock);
     return std::string("{\"type\":\"hello\",\"adapter\":\"") + kAdapterId + "\",\"version\":\"" HMCP_NATIVE_VERSION "\",\"pid\":" +
            std::to_string(GetCurrentProcessId()) + ",\"build\":\"" + g_build + "\",\"support\":\"" + g_support +
-           "\",\"editorSha256\":\"" + g_sha + "\"}";
+           "\",\"editorSha256\":\"" + g_sha + "\"" +
+           (terrain::Supported(g_build, g_sha) ? ",\"terrainProtocol\":1}" : "}");
 }
 
 bool WriteAll(HANDLE pipe, const std::string& line) {
@@ -1016,11 +1026,26 @@ bool HandleLine(HANDLE pipe, const std::string& msg) {
             for (auto& o : JObjects(JArray(msg, "items"))) g_pendingItems.emplace_back(JStr(o, "id"), JStr(o, "text"));
         }
         PostUi(WM_HMCP_PENDING);
-    } else if (cmd == "get_selection" || cmd == "get_camera" || cmd == "set_camera") {
+    } else if (cmd == "get_selection" || cmd == "get_camera" || cmd == "set_camera" ||
+               cmd == "terrain_read" || cmd == "terrain_edit") {
         // read on Hammer's UI thread (the editor changes these structures there); a busy UI = no answer in time
         auto r = std::make_shared<LiveRequest>();
         r->camera = cmd == "get_camera";
         r->id = JStr(msg, "id");
+        if (cmd == "terrain_read" || cmd == "terrain_edit") {
+            bool enabled;
+            {
+                std::lock_guard l(g_lock);
+                enabled = terrain::Supported(g_build, g_sha) && !g_profile.empty() && g_state.connected &&
+                    g_state.agent == "active" && g_state.mode == "Auto";
+            }
+            if (!enabled) {
+                WriteAll(pipe, "{\"type\":\"refused\",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Native terrain unavailable or paused\"}");
+                return false;
+            }
+            r->grid = std::make_unique<terrain::Request>(JStr(msg, "document"), JStr(msg, "revision"),
+                JStr(msg, "patch"), cmd == "terrain_edit", static_cast<int>(JInt(msg, "boostSeconds", -1)));
+        }
         if (cmd == "set_camera") {
             float* v = r->view;
             r->move = true;
@@ -1030,12 +1055,16 @@ bool HandleLine(HANDLE pipe, const std::string& msg) {
         LPARAM key;
         { std::lock_guard l(g_liveLock); key = ++g_liveNext; g_live[key] = r; }
         DWORD_PTR done = 0;
-        bool ok = g_hwnd && SendMessageTimeoutW(g_hwnd, WM_HMCP_LIVE, 0, key, SMTO_NORMAL, 3000, &done) && done;
+        // A large paste of native paint values can spend several seconds in
+        // Hammer's history and surface updates. Leave headroom for the pipe reply.
+        const UINT timeout = r->grid && r->grid->edit ? 10000 : 3000;
+        bool ok = g_hwnd && SendMessageTimeoutW(g_hwnd, WM_HMCP_LIVE, 0, key, SMTO_NORMAL, timeout, &done) && done;
         { std::lock_guard l(g_liveLock); g_live.erase(key); }
         int waiting = 0;
         if (!ok) r->state.compare_exchange_strong(waiting, 2);
         std::string answer = ok ? r->answer
-            : "{\"type\":\"error\",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Hammer is busy (no answer from its window in 3 s)" +
+            : std::string(r->grid && waiting == 0 ? "{\"type\":\"refused\"" : "{\"type\":\"error\"") +
+              ",\"id\":\"" + JEsc(r->id) + "\",\"message\":\"Hammer did not answer in " + std::to_string(timeout/1000) + " s" +
               std::string(waiting == 1 && r->move ? "; the camera may still move" : "") + "\"}";
         WriteAll(pipe, answer);
     } else if (cmd == "notify") {
@@ -1078,6 +1107,7 @@ bool Session(HANDLE pipe) {
             DWORD n = 0;
             if (!GetOverlappedResult(pipe, &rov, &n, FALSE) || n == 0) { alive = false; break; }
             buf.append(chunk, n);
+            if (buf.size() > 8 * 1024 * 1024) { alive = false; break; }
             for (size_t eol; (eol = buf.find('\n')) != std::string::npos; buf.erase(0, eol + 1))
                 if (HandleLine(pipe, buf.substr(0, eol))) { unload = true; break; }
             if (!unload) startRead();

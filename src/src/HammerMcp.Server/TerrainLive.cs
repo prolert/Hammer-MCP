@@ -7,11 +7,13 @@ using System.Text;
 namespace HammerMcp.Server;
 
 public sealed record TerrainApplied(bool Ok, string Mode, string Message, string? Copy = null,
-    Dictionary<int, int>? BrushIds = null, Dictionary<int, int>? SideIds = null, int UndoSteps = 0);
+    Dictionary<int, int>? BrushIds = null, Dictionary<int, int>? SideIds = null, int UndoSteps = 0,
+    string? Token = null, int? ChangedVertices = null, string? Transport = null, double? ElapsedMs = null);
 
 /// <summary>Paste and verify before removing originals. All calls run under BrushTools.DocumentGate.</summary>
 [SupportedOSPlatform("windows")]
-internal sealed partial class TerrainLive(HammerTarget target, HammerProcess process, HammerBrushWindow window, string path)
+internal sealed partial class TerrainLive(HammerTarget target, HammerProcess process, HammerBrushWindow window, string path,
+    Action<long> noteExport)
 {
     internal void Check()
     {
@@ -25,7 +27,12 @@ internal sealed partial class TerrainLive(HammerTarget target, HammerProcess pro
     internal string Capture()
     {
         Check();
-        var text = window.SnapshotText();
+        if (HammerViewportCapture.IsMinimized(process))
+            throw new InvalidOperationException("Hammer is minimized. Use native terrain or the saved VMF instead of a dialog export.");
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        string text;
+        try { text = window.SnapshotText(); }
+        finally { noteExport(start); }
         Check();
         target.NoteBrushSnapshotVersion(window, path, VmfVersionInfo.Parse(text).MapVersion);
         return text;

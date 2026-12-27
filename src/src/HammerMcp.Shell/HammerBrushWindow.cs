@@ -29,7 +29,22 @@ public sealed partial class HammerBrushWindow
     public nint Frame { get; }
     public nint Document { get; }
 
-    public HammerBrushWindow(HammerProcess process)
+    public HammerBrushWindow(HammerProcess process) : this(process, null) { }
+
+    // Only the native adapter may use this hint. Its UI-thread handler checks
+    // WM_MDIGETACTIVE synchronously *inside* every grid read and transaction.
+    // Avoid another editor frame wait per server-side version check while inactive.
+    public static HammerBrushWindow ForNativeTerrain(HammerProcess process, nint previousTab)
+    {
+        const uint child = 5;
+        var mdi = NativeMethods.FindWindowEx(process.MainWindow, 0, "MDIClient", null);
+        if (previousTab != 0 && mdi != 0 && NativeMethods.GetWindow(mdi, child) == previousTab &&
+            NativeMethods.GetWindowThreadProcessId(previousTab, out var owner) != 0 && owner == process.ProcessId)
+            return new(process, (nint?)previousTab);
+        return new(process);
+    }
+
+    private HammerBrushWindow(HammerProcess process, nint? nativeHint)
     {
         if (!process.TryGetStandaloneSource1(out var hammerPlusPlus))
             throw new InvalidOperationException("Live brush editing requires standalone Source 1 Valve Hammer or Hammer++.");
@@ -38,7 +53,7 @@ public sealed partial class HammerBrushWindow
             ? @"Software\Valve\Hammer\HPP"
             : @"Software\Valve\Hammer\General";
         Frame = process.MainWindow;
-        Document = ActiveDocument(Frame);
+        Document = nativeHint ?? ActiveDocument(Frame);
         if (Document == 0)
             throw new InvalidOperationException("Open a map in Hammer before using live brush tools.");
     }
@@ -224,6 +239,8 @@ public sealed partial class HammerBrushWindow
     private void Dialog(int command, string title, Action<nint> fill, uint timeoutMs = CommandTimeoutMs, bool opensDocument = false)
     {
         EnsureReady();
+        if (HammerViewportCapture.IsIconic(Frame))
+            throw new InvalidOperationException("Hammer is minimized. Skipping the editor dialog to keep it in the background. Use terrain_live for native grids or the saved VMF.");
         // Keep the original command in flight while we fill its modal dialog. Its return is the
         // completion signal: an export may close the Save dialog and write or reopen the file afterwards.
         var dispatch = Task.Run(() => NativeMethods.SendMessageTimeout(Frame, WmCommand, command, 0,

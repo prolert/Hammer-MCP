@@ -4,7 +4,7 @@ namespace HammerMcp.Core.Maps;
 public sealed class TerrainDraft
 {
     private readonly TerrainFace[] _originalFaces;
-    private readonly Dictionary<int, TerrainFace> _original;
+    private readonly IReadOnlyDictionary<int, TerrainFace> _original;
     private readonly Dictionary<int, TerrainFace> _changed = [];
     private readonly List<TerrainFace[]> _history = [];
     public string Token { get; private set; } = Guid.NewGuid().ToString("N");
@@ -18,6 +18,14 @@ public sealed class TerrainDraft
         ArgumentNullException.ThrowIfNull(faces);
         _originalFaces = faces.Select(Copy).ToArray();
         _original = _originalFaces.ToDictionary(f => f.SideId);
+    }
+
+    // Native frames replace changed grids instead of modifying them. Share the
+    // immutable baseline across drafts. Stage and all public getters still copy.
+    internal TerrainDraft(NativeTerrain frame)
+    {
+        _original = frame.Faces;
+        _originalFaces = [.. _original.Values];
     }
 
     public TerrainFace Face(int id) => Copy(ReadFace(id));

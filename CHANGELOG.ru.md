@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 4
+
+- На проверенной сборке Hammer++ 8873 x64 можно менять несколько видимых сеток с сохранением ID и одним Ctrl+Z. Для чтения изменений в памяти подключите адаптер в режиме Auto.
+- Добавлены `terrain_live`, `terrain_commit_batch`, `terrain_pick_vertex`, `terrain_watch` и `terrain_profile`. Режим `scene_render(liveTerrain=true)` показывает несохранённый рельеф на фоне сохранённой карты.
+- Добавлены защита от открытия диалогов в свёрнутом редакторе и [проверки с замерами](docs/native-terrain.md).
+
 ## [1.0.0] - 2026-12-23
 
 ### Изменено

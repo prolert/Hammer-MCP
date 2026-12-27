@@ -204,6 +204,61 @@ public static class TerrainSeams
             maximumMovement, before, after, validation);
     }
 
+    /// <summary>Check every affected triangle and potentially changed seam in an otherwise fixed native grid.
+    /// The broad phase uses the same base endpoints and tolerance as EdgeIndex. For a changed base or
+    /// power, validate the entire document. Untouched issues elsewhere are not counted in the local report.</summary>
+    internal static TerrainValidationResult ValidateAffected(IReadOnlyDictionary<int, TerrainFace> before,
+        IReadOnlyDictionary<int, TerrainFace> edits, out int checkedFaces)
+    {
+        const float tolerance = .1f;
+        var scope = edits.Keys.ToHashSet();
+        var boundary = new List<(Vector3 Lo, Vector3 Hi)>();
+        foreach (var (id, face) in edits)
+        {
+            if (!before.TryGetValue(id, out var old) || face.SideId != id || old.BrushId != face.BrushId)
+                throw new InvalidDataException("Affected grid IDs do not match the baseline.");
+            if (old.Power != face.Power || !old.Base.AsSpan().SequenceEqual(face.Base))
+            {
+                checkedFaces = before.Count;
+                return Validate(before.Values.Select(f => edits.GetValueOrDefault(f.SideId, f)).ToArray(), before.Values.ToArray());
+            }
+            if (face.Points.Length != old.Points.Length || face.Alpha.Length != old.Alpha.Length)
+                throw new InvalidDataException("Incomplete affected grid.");
+            for (int k = 0; k < 4; k++)
+            {
+                var edge = new Edge(old, 0, k);
+                for (int j = 0; j < old.Size; j++)
+                {
+                    int i = edge.PointIndex(j);
+                    if (face.Points[i] == old.Points[i] && face.Alpha[i] == old.Alpha[i]) continue;
+                    boundary.Add((edge.Min - new Vector3(tolerance), edge.Max + new Vector3(tolerance)));
+                    break;
+                }
+            }
+        }
+        if (boundary.Count != 0)
+            foreach (var f in before.Values)
+            {
+                if (scope.Contains(f.SideId)) continue;
+                // A face box contains all four edge boxes. Include an extra tolerance
+                // for floating point rounding in either direction of the pair query.
+                var p = f.Base;
+                var n = f.Size;
+                var lo = Vector3.Min(Vector3.Min(p[0], p[n - 1]), Vector3.Min(p[^n], p[^1])) - new Vector3(tolerance);
+                var hi = Vector3.Max(Vector3.Max(p[0], p[n - 1]), Vector3.Max(p[^n], p[^1])) + new Vector3(tolerance);
+                foreach (var box in boundary)
+                    if (lo.X <= box.Hi.X && lo.Y <= box.Hi.Y && lo.Z <= box.Hi.Z &&
+                        hi.X >= box.Lo.X && hi.Y >= box.Lo.Y && hi.Z >= box.Lo.Z)
+                    {
+                        scope.Add(f.SideId);
+                        break;
+                    }
+            }
+        checkedFaces = scope.Count;
+        var original = scope.Select(id => before[id]).ToArray();
+        return Validate(original.Select(f => edits.GetValueOrDefault(f.SideId, f)).ToArray(), original, tolerance);
+    }
+
     public static TerrainValidationResult Validate(IReadOnlyList<TerrainFace> faces,
         IReadOnlyList<TerrainFace>? before = null, float baseTolerance = 0.1f)
     {

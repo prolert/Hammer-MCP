@@ -7,7 +7,8 @@ using System.Text.Json.Nodes;
 namespace HammerMcp.Server.Adapter;
 
 /// <summary>What the adapter says about itself in its first line (<c>hello</c>).</summary>
-public sealed record AdapterHello(string Adapter, string Version, int Pid, string Build, string EditorSha256, string Support = "menu");
+public sealed record AdapterHello(string Adapter, string Version, int Pid, string Build, string EditorSha256, string Support = "menu",
+    int TerrainProtocol = 0);
 
 /// <summary>
 /// Client side of the adapter pipe <c>\\.\pipe\hammer-mcp-adapter-&lt;pid&gt;</c> (protocol: src/native/PROTOCOL.md).
@@ -104,7 +105,7 @@ public sealed class AdapterClient : IAsyncDisposable
                 throw new IOException($"unexpected first line from the adapter: {line}");
             client.Hello = new AdapterHello(Str(hello, "adapter") ?? "?", Str(hello, "version") ?? "?",
                 hello?["pid"]?.GetValue<int>() ?? pid, Str(hello, "build") ?? "?", Str(hello, "editorSha256") ?? "",
-                Str(hello, "support") ?? "menu");
+                Str(hello, "support") ?? "menu", hello?["terrainProtocol"]?.GetValue<int>() ?? 0);
             _ = Task.Run(client.ReadLoopAsync);
             _ = Task.Run(client.PingLoopAsync);
             return client;

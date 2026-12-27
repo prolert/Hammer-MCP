@@ -28,17 +28,22 @@ internal static class AgentInstructions
           explicitly target one PID. Saved reads are cached. Use get_entities for batches of up to 1000 IDs.
         - camera_tour records and compares fixed views. hammer_pick and selection_inspect resolve saved geometry.
           Do not infer unsaved IDs from a screenshot. For blank frames use terrain_preview and verify actual grids.
-        - terrain_inspect captures live terrain once on supported Hammer++ builds. Always check source and copyOnly.
-          Other Source 1 editors use only the saved VMF. Use refresh=true after external edits. Pass the latest token to
-          each staged operation. Check terrain_neighbors, terrain_find_gaps, terrain_preview and terrain_validate.
-          terrain_history undoes a stroke or discards the draft. The draft is local to this server.
-        - For a single direct displacement dab use terrain_inspect(live=true,refresh=true,vertices=true).
-          Check directCandidate. Stage terrain_dab using a zero-based interior row/column and signed x/y/z or alpha.
-          Preview and validate. Use terrain_apply(token,direct=true) alone for a native paint dab with existing
-          brush and side IDs and one Hammer Undo. Keep Hammer idle. This moves the camera and selects a face.
-          Check mode=direct. On copy report the separate VMF. On inspect STOP. Never retry a paint automatically.
-          When asked to keep IDs or use one Undo, never switch to clipboard replacement.
-        - For requested live changes with clipboard replacement allowed, terrain_apply with live=true and
+        - Check hammer_status first. If adapter.nativeTerrain is true, use terrain_live for unsaved grids.
+          Keep the latest token. For requested edits on nativeEditable faces use terrain_commit_batch or stage
+          work, check terrain_find_gaps, terrain_preview and terrain_validate, then terrain_apply(direct=true).
+          A native batch preserves IDs, uses one Hammer Undo and leaves the work unsaved. No VMF export or focus.
+          Use terrain_watch for manual changes, terrain_sync to reconcile a draft, and scene_render(liveTerrain=true)
+          to see new grids over saved solids. Use scene_pick or terrain_pick_vertex for exact vertex addresses.
+          On mode=inspect stop and review the editor. Never retry a write with an uncertain result.
+        - When minimized keep Hammer in the background. Do not request UI dialogs, clipboard actions, camera
+          movement or exports. Use native terrain or the saved document. Never restore the window for these tools.
+          For a short series of native edits in a minimized editor, terrain_live(boostSeconds=5) can temporarily
+          increase the update rate without focus. The editor may use more CPU/GPU until it expires.
+        - Otherwise use terrain_inspect. Check source and copyOnly. Use live=false for the saved VMF.
+          A legacy live snapshot (native=false) supports direct=true for one interior terrain_dab via a visible
+          paint tool. It moves the camera and selects a face. Check directCandidate. Report any fallback copy.
+          For ID preservation or one Undo never switch to clipboard replacement.
+        - For requested legacy live changes with clipboard replacement allowed, terrain_apply with live=true and
           allowClipboardOverwrite=true tries verified brush replacement in Hammer++. Otherwise request a separate VMF.
           Check mode. A live result changes IDs, leaves edits unsaved and also returns a copy. Copy mode preserves IDs.
           On inspect STOP and review the editor and undo history. Never retry a partial paste automatically.

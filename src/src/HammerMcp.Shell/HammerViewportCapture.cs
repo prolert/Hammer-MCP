@@ -124,7 +124,7 @@ public static partial class HammerViewportCapture
     public static IDisposable KeepDrawing(HammerProcess editor)
     {
         var frame = editor.MainWindow;
-        if (IsActive(editor))
+        if (IsIconic(frame) || IsActive(editor))
             return new Release(null);
         SendMessageTimeoutW(frame, WmActivateApp, 1, 0, SmtoAbortIfHung, 2000, out _);
         return new Release(() =>
@@ -247,7 +247,9 @@ public static partial class HammerViewportCapture
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool IsIconic(nint window);
+    internal static partial bool IsIconic(nint window);
+
+    public static bool IsMinimized(HammerProcess editor) => IsIconic(editor.MainWindow);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

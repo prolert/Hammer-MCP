@@ -51,7 +51,9 @@ public static class HammerMcpHost
             }));
 
         mcp.WithTools(new MapMemoryTools(target) { AllowWrites = options.AllowsShell });
-        var scene = new SceneTools(target, gameData);
+        var brushes = new BrushTools(target, log);
+        var terrain = new TerrainTools(target, brushes, registry, gameData, log);
+        var scene = new SceneTools(target, gameData, options.AllowsShell ? terrain : null);
         mcp.WithTools(scene).WithTools(new SceneReviewTools(target, gameData, scene))
             .WithTools(new PlayerRouteTools(target));
         var placement = new PlacementTools(target, gameData);
@@ -65,7 +67,6 @@ public static class HammerMcpHost
             // Keep the advertised API usable without a process, game config, adapter or editor permissions.
             var status = new StatusTools(registry, target, options, log);
             var map = new MapTools(target, gameData);
-            var terrain = new TerrainTools(target, new BrushTools(target, log), registry, gameData, log);
             mcp.WithTools(new[]
             {
                 McpServerTool.Create(status.Status), McpServerTool.Create(status.MapSummary), McpServerTool.Create(status.ListEntities),
@@ -82,9 +83,13 @@ public static class HammerMcpHost
                 return mcp.WithTools(new[]
                 {
                     McpServerTool.Create(terrain.Inspect), McpServerTool.Create(terrain.Neighbors), McpServerTool.Create(terrain.Gaps),
-                    McpServerTool.Create(terrain.Validate), McpServerTool.Create(terrain.Preview)
+                    McpServerTool.Create(terrain.Validate), McpServerTool.Create(terrain.Preview), McpServerTool.Create(terrain.PickVertex)
                 });
-            return mcp.WithTools(terrain);
+            var fileTools = typeof(TerrainTools).GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .Where(m => m.GetCustomAttribute<McpServerToolAttribute>() != null &&
+                    m.Name is not (nameof(TerrainTools.Live) or nameof(TerrainTools.Watch) or nameof(TerrainTools.CommitBatch)))
+                .Select(m => McpServerTool.Create(m, terrain));
+            return mcp.WithTools(fileTools);
         }
 
         mcp.WithTools(new VisionTools(target))
@@ -97,8 +102,7 @@ public static class HammerMcpHost
             mcp.WithTools<EntityTools>().WithTools<MenuTools>().WithTools<RunCompileTools>();
         if (options.AllowsShell)
         {
-            var brushes = new BrushTools(target, log);
-            mcp.WithTools(brushes).WithTools(new TerrainTools(target, brushes, registry, gameData, log));
+            mcp.WithTools(brushes).WithTools(terrain);
         }
         mcp.WithTools<CompileTools>().WithTools<Source2Tools>();
         return mcp;

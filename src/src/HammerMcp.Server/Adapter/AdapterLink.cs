@@ -148,6 +148,21 @@ public sealed class AdapterLink
     /// <summary>The connected build can move its cameras.</summary>
     public bool CanMoveCamera => CanReadCamera && ConnectedBuild?.Memory.ContainsKey("doc.setCamera") == true;
 
+    public bool CanUseTerrain => Mode == McpMode.Auto && Hello is { TerrainProtocol: 1, Build: TerrainLive.PaintBuild } hello &&
+        hello.Pid == target.AttachedPid && hello.EditorSha256 == "6ea1d26b7f27ed90a91b98df76f9ff04a0d9fcdbef2a77c012bfc1af9de1d095";
+
+    internal Task<JsonObject> TerrainAsync(nint document, string? revision, string? patch = null, int boostSeconds = -1)
+    {
+        if (!CanUseTerrain || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Native terrain requires an active Auto session with the matching Hammer++ adapter.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = patch == null ? "terrain_read" : "terrain_edit",
+            ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["revision"] = revision ?? "", ["patch"] = patch ?? "", ["boostSeconds"] = boostSeconds
+        }, CancellationToken.None);
+    }
+
     /// <summary>Moves the camera of all views; the answer is the new camera (type camera / error).</summary>
     public Task<JsonObject> MoveCameraAsync(System.Numerics.Vector3 position, System.Numerics.Vector3 target, CancellationToken cancel = default)
     {
@@ -166,7 +181,7 @@ public sealed class AdapterLink
             throw new InvalidOperationException("the adapter is not connected (Advanced mode: Connect adapter)");
         if (!CanReadLive)
             throw new InvalidOperationException($"live reading is not known for build {c.Hello.Build} yet");
-        return await c.RequestAsync(command, TimeSpan.FromSeconds(5), cancel);
+        return await c.RequestAsync(command, TimeSpan.FromSeconds((string?)command["cmd"] == "terrain_edit" ? 12 : 5), cancel);
     }
 
     private void OnSelectionSent(JsonObject selection)

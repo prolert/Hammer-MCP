@@ -48,7 +48,7 @@ try
     Console.WriteLine("PASS: stdio terrain session, token rotation, stale rejection, undo and discard.");
     if (paintLab)
     {
-        async Task<JsonNode> Snapshot() => await Call("terrain_inspect", new { live = true, refresh = true, vertices = true });
+        async Task<JsonNode> Snapshot() => await Call("terrain_inspect", new { live = true, native = false, refresh = true, vertices = true });
         var before = await Snapshot();
         Require(sideId == 45 && (bool?)before["directCandidate"] == true && (int?)before["total"] == 2 &&
             (int?)before["faces"]![0]!["brushId"] == 44 && (int?)before["faces"]![0]!["sideId"] == 45 &&

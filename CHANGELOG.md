@@ -6,6 +6,12 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 4
+
+- Paint visible world displacements in place with one Hammer Undo on the tested Hammer++ 8873 x64 build. Read changed grids through the optional adapter in Auto mode.
+- Added `terrain_live`, `terrain_commit_batch`, `terrain_pick_vertex`, `terrain_watch` and `terrain_profile`. Use `scene_render(liveTerrain=true)` to see unsaved terrain with saved surroundings.
+- Added background safeguards and [reproducible checks and timings](docs/native-terrain.md).
+
 ## [1.0.0] - 2026-12-23
 
 ### Changed

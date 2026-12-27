@@ -34,11 +34,12 @@ try
         [
             "terrain_inspect", "terrain_neighbors", "terrain_find_gaps", "terrain_validate", "terrain_sculpt",
             "terrain_paint_alpha", "terrain_sew", "terrain_conform", "terrain_set_vertices", "terrain_power",
-            "terrain_history", "terrain_preview", "terrain_apply", "terrain_dab",
+            "terrain_history", "terrain_preview", "terrain_apply", "terrain_dab", "terrain_pick_vertex", "terrain_profile",
         ];
         Require(terrainNames.All(toolNames.Contains) && toolNames.Contains("terrain_batch") && toolNames.Contains("terrain_sync"),
             "Missing saved-file terrain tools.");
-        Require(!toolNames.Contains("save_map"), "File mode exposed save_map.");
+        Require(!toolNames.Overlaps(["save_map", "terrain_live", "terrain_watch", "terrain_commit_batch"]),
+            "File mode exposed an editor-only operation.");
         await CheckStatus(server, original);
 
         var summary = await server.Call("map_summary", new { });
@@ -143,7 +144,7 @@ try
         await basic.Initialize();
         var tools = await basic.ToolNames();
         Require(tools.Contains("terrain_preview") && tools.Contains("terrain_inspect") &&
-            !tools.Overlaps(["terrain_apply", "terrain_dab", "terrain_set_vertices", "terrain_batch", "save_map", "clip_generate", "prop_scatter"]),
+            !tools.Overlaps(["terrain_commit_batch", "terrain_apply", "terrain_dab", "terrain_set_vertices", "terrain_batch", "save_map", "clip_generate", "prop_scatter"]),
             "Basic must be read-only.");
         await Inspect(basic);
     }
