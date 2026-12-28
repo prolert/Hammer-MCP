@@ -6,6 +6,13 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 8
+
+- Local CLI project selection, optional path-based reconnection, tab inspection and switching, guarded File Open and in-place adapter refresh.
+- `model_pick_live` tests LOD0 triangles. `visgroup_membership_live` adds a world brush to a manual VisGroup through the UI and verifies two temporary exports.
+- `prefab_complex_live` previews namespaced geometry and I/O. Compatible adapters can insert ungrouped plain world brushes and point entities under one history mark. Grouped or unsupported inputs remain preview-only.
+- `playtest_report` analyzes supplied playtest logs and screenshots and compares local and deployed BSP timestamps.
+
 ### Terrain & Vision Preview 7
 
 - Added `visgroup_live` for checked visibility changes to individual manual leaves on the User tab.

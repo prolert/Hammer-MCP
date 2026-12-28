@@ -12,5 +12,7 @@
     <!-- Exercise the actual tool routing without native editor or disk access. -->
     <Compile Include="../../src/HammerMcp.Server/Tools/ModelCollisionTools.cs" Link="ModelCollisionTools.cs" />
     <Compile Include="../../src/HammerMcp.Server/Tools/ModelCollisionLiveTools.cs" Link="ModelCollisionLiveTools.cs" />
+    <Compile Include="../../src/HammerMcp.Server/Tools/ModelPickLiveTools.cs" Link="ModelPickLiveTools.cs" />
+    <Compile Include="../HammerMcp.Tests/ModelPickingTests.cs" Link="ModelPickingTests.cs" />
   </ItemGroup>
 </Project>

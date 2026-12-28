@@ -26,7 +26,7 @@ public static class Program
           --stdio      MCP over stdin/stdout (default) - for clients that launch the server
           --http       Streamable HTTP on http://<bind>:<port>/mcp (a token is required beyond localhost)
           --pid N      work with the Hammer process N
-          --auto       wait for one Hammer with a shell channel; reconnect to the same installation after restart
+          --auto       wait for a unique editor. In stdio Auto mode use editor_session to select or remember a project.
           --adapter    explicitly connect/load the existing adapter for a known standalone Hammer++ build
           --mode       Auto (default: live edits where possible), Basic (read-only), Shell
           --registry   hammers.json to use instead of the built-in registry
@@ -107,12 +107,12 @@ public static class Program
             SavedVmf = vmf,
             SavedGameDirectory = gameDir,
             AttachHint = OperatingSystem.IsWindows()
-                ? auto ? "--auto is waiting for one matching editor; start Hammer, or use --pid N if several are running"
+                ? auto ? "--auto is waiting for a matching editor and map. Use editor_session if available, or --pid N"
                     : "start the requested Hammer, or launch hammer-mcp-cli with --auto (or --pid N)"
                 : "Hammer runs on Windows; this hammer-mcp-cli instance has no Hammer to work with",
         };
         await using var connection = new CliConnection(target, log, HammerRegistry.LoadDefault(options.RegistryPath),
-            options.Mode, auto, adapter, pid);
+            options.Mode, auto, adapter, pid, allowSessions: !http);
         if (vmf is null)
             await connection.StartAsync();
 

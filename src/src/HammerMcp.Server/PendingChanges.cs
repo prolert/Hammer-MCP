@@ -43,6 +43,7 @@ public sealed class PendingChanges
     private readonly Queue<Change> _decided = new();
     private readonly Queue<Change> _toApply = new();
     private bool _applying;
+    private int _executingImmediate;
     private int _next;
     private bool _ask;
 
@@ -90,14 +91,29 @@ public sealed class PendingChanges
         get { lock (_lock) return _pending.Count; }
     }
 
+    /// <summary>Pending approval, queued approvals or executing actions, including after the waiting caller has left.</summary>
+    public bool Busy
+    {
+        get { lock (_lock) return _pending.Count != 0 || _toApply.Count != 0 || _applying || _executingImmediate != 0; }
+    }
+
     /// <summary>
     /// Runs <paramref name="action"/> now (approval off) or after the user applies it. <paramref name="refused"/> makes
     /// the tool's result when it is rejected or still waiting.
     /// </summary>
     public T Run<T>(string text, Func<T> action, Func<T, (bool Ok, string Result)> describe, Func<string, T> refused)
     {
-        if (!AskUser)
-            return action();
+        bool immediate;
+        lock (_lock)
+        {
+            immediate = !_ask;
+            if (immediate) _executingImmediate++;
+        }
+        if (immediate)
+        {
+            try { return action(); }
+            finally { lock (_lock) _executingImmediate--; }
+        }
         Change typed = null!;
         lock (_lock)
         {
@@ -158,36 +174,63 @@ public sealed class PendingChanges
 
     private void ApplyQueued()
     {
-        while (true)
+        Change? current = null;
+        try
         {
-            Change c;
+            while (true)
+            {
+                Change c;
+                lock (_lock)
+                {
+                    if (!_toApply.TryDequeue(out c!)) break;
+                }
+                current = c;
+                if (Blocked?.Invoke() is { } blocked)
+                {
+                    Reject(c, blocked);
+                    Changed?.Invoke();
+                    current = null;
+                    continue;
+                }
+                try
+                {
+                    var (ok, result) = c.Action();
+                    c.State = ok ? State.Applied : State.Failed;
+                    c.Result = result;
+                }
+                catch (Exception e)
+                {
+                    c.State = State.Failed;
+                    c.Result = e.Message;
+                }
+                Finish(c);
+                Changed?.Invoke();
+                current = null;
+            }
+        }
+        catch (Exception e)
+        {
+            // A guard or observer must not strand the worker flag or silently abandon an undecided change.
+            // Already-applied changes retain their actual result even when a notification callback throws.
+            if (current is { } failed && !failed.Decided.IsSet)
+            {
+                failed.State = State.Failed;
+                failed.Result = e.Message;
+                try { Finish(failed); }
+                catch (Exception) { /* Finish signalled the waiter before notifying observers. */ }
+            }
+        }
+        finally
+        {
+            bool restart;
             lock (_lock)
             {
-                if (!_toApply.TryDequeue(out c!))
-                {
-                    _applying = false;
-                    break;
-                }
+                // Clear ownership and reserve a replacement worker atomically. Decide cannot start a second worker
+                // in the handoff, including when a new approval arrived just as this worker found an empty queue.
+                restart = _toApply.Count != 0;
+                _applying = restart;
             }
-            if (Blocked?.Invoke() is { } blocked)
-            {
-                Reject(c, blocked);
-                Changed?.Invoke();
-                continue;
-            }
-            try
-            {
-                var (ok, result) = c.Action();
-                c.State = ok ? State.Applied : State.Failed;
-                c.Result = result;
-            }
-            catch (Exception e)
-            {
-                c.State = State.Failed;
-                c.Result = e.Message;
-            }
-            Finish(c);
-            Changed?.Invoke();
+            if (restart) _ = Task.Run(ApplyQueued);
         }
     }
 

@@ -47,10 +47,17 @@ public static class HammerMcpHost
             })
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, cancellationToken) =>
             {
-                using var operation = target.BeginOperation();
+                using var operation = target.TryBeginOperation(request.Params?.Name);
+                if (operation == null)
+                    return new ModelContextProtocol.Protocol.CallToolResult
+                    {
+                        IsError = true,
+                        Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "Hammer is busy with another operation. Retry once it completes." }]
+                    };
                 return await next(request, cancellationToken);
             }));
 
+        if (target.Sessions is { } sessions) mcp.WithTools(new EditorSessionTools(sessions));
         mcp.WithTools(new MapMemoryTools(target) { AllowWrites = options.AllowsShell });
         var actions = new MapActionTools(target) { AllowWrites = options.AllowsShell };
         if (options.AllowsShell) mcp.WithTools(actions);
@@ -68,6 +75,7 @@ public static class HammerMcpHost
         var live = options.AllowsShell && target.SavedVmf == null ? terrain : null;
         mcp.WithTools(new MapWorksetTools(target, live) { AllowWrites = options.AllowsShell });
         mcp.WithTools(new SpatialTools(target, live));
+        mcp.WithTools(new PlaytestTools(target, gameData));
         void RegisterWorkshop<T>(T instance) where T : class
         {
             if (options.AllowsShell) mcp.WithTools(instance);
@@ -84,10 +92,15 @@ public static class HammerMcpHost
         if (options.AllowsShell) mcp.WithTools(new ProceduralTools(target));
         if (live != null && options.AllowsLiveEdits)
         {
+            if (options.Mode == McpMode.Auto) mcp.WithTools(new AdapterRefreshTools(target));
             mcp.WithTools(new NativeWorkshopTools(terrain))
+                .WithTools(new VisgroupMembershipTools(terrain))
+                .WithTools(new EditorDocumentTools(target))
+                .WithTools(new ModelPickLiveTools(target, gameData, terrain))
                 .WithTools(new AutoClipLiveTools(collisions))
                 .WithTools(new MaterialLiveTools(terrain))
                 .WithTools(new ManualVisgroupTools(terrain))
+                .WithTools(new PrefabComplexLiveTools(target, terrain))
                 .WithTools(new PrefabLiveTools(target, terrain));
         }
         var placement = new PlacementTools(target, gameData);

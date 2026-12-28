@@ -162,6 +162,12 @@ With the negotiated extension, `scene_read` can set numeric `includeOutputs=1`. 
 
 A patch starts with 1..256 operations. Each operation has an integer kind and object ID. Kind 1 updates planes using the complete side-ID set of one existing plain world solid. Kind 2 changes selected keys, optionally moves a point entity and appends outputs. Kind 3 creates a solid from planes, material and U/V axes with zero input IDs. Kind 4 removes an ordinary world solid for topology changes and requires an empty selection. The protocol is implemented in [WorkshopPlan](../src/HammerMcp.Core/Maps/WorkshopPlan.cs) and [workshop.inl](adapters/base/workshop.inl).
 
+### Preview 8 optional extension
+
+- `pointProtocol=1` on a workshop-enabled profile permits operation 7 in the existing scene edit packet. It carries an int32 zero ID, a length-prefixed ASCII point class (1 to 63 letters, digits or underscores), then the operation 2 body with a mandatory origin. No key deletion or output replacement. The class cannot be worldspawn, func_* or trigger_*. Model keys are reserved.
+- The editor assigns IDs and records point creation in the same history group as the rest of the batch. Verify the inserted points and their outputs against the returned scene. If verification fails after dispatch, inspect the document before taking further action.
+- Adapter refresh uses the existing unload acknowledgement and handshake. A disconnected pipe alone is insufficient. CLI session switching only releases the connection.
+
 ### Preview 7 optional extensions
 
 - With `materialProtocol=1`, kind 5 sets a subset of the existing solid's faces. The payload contains a count and records of side ID, material, U axis and V axis. It does not contain planes.

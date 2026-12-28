@@ -6,6 +6,8 @@
 
 **Terrain & Vision for Source 1** · [Download for Windows](https://github.com/prolert/Hammer-MCP/releases) · [Mapper quick start](docs/mappers.md) · [Sample VMF](samples/terrain-lab.vmf) · [Workshop guide](docs/workshop.md)
 
+**Reconnect to an open project.** In local `--stdio --auto`, select a running editor with `editor_session`. Opt in to `remember=true` to keep its installation and VMF paths. Use `editor_document` to switch tabs and `adapter_refresh` to update a compatible adapter in place. [See the workflow and limits](docs/workshop.md).
+
 **Direct GPU view and map history.** On the [supported editor build](docs/native-terrain.md), `viewport_live(source="editor")` can request a Direct3D 9 frame while minimized. Pick a surface with `hammer_pick` and its `projectionId`. `map_actions` remembers IDs and movement across sessions. `map_workset` tracks changes to named sets of objects. See the [workshop guide](docs/workshop.md) for live material, entity I/O, PLAYERCLIP and prefab editing.
 
 **Workshop** adds vertex and edge editing, native brush creation and cuts, entity I/O, batch ray tests, PLAYERCLIP from model geometry, texture tools, procedural shapes, prefabs and VisGroups. [Check the live and file modes](docs/workshop.md#choose-the-source-and-output-mode) before editing.

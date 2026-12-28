@@ -1,4 +1,5 @@
 using HammerMcp.Core.Registry;
+using HammerMcp.Core.Maps;
 
 namespace HammerMcp.Shell;
 
@@ -86,7 +87,17 @@ public sealed partial class HammerBrushWindow
     }
 
     /// <summary>Assign the currently selected replacement to an existing, uniquely named manual VisGroup.</summary>
-    public void RestoreTerrainVisgroup(string name)
+    public void RestoreTerrainVisgroup(string name) => MoveToTerrainVisgroup(name, false, null, null, null);
+
+    /// <summary>Add the exact currently selected single brush to an existing or fresh manual group.</summary>
+    public void AssignTerrainVisgroup(string name, bool create, int expectedBrushId, int expectedFaces, Action? beforeAssign = null)
+    {
+        VisgroupMembershipPlan.ValidateName(name);
+        VisgroupMembershipPlan.RequireSelection(ReadSelection(), expectedBrushId, expectedFaces);
+        MoveToTerrainVisgroup(name, create, expectedBrushId, expectedFaces, beforeAssign);
+    }
+
+    private void MoveToTerrainVisgroup(string name, bool create, int? expectedBrushId, int? expectedFaces, Action? beforeAssign)
     {
         Dialog(32925, "Move To Visgroup", dialog =>
         {
@@ -98,12 +109,13 @@ public sealed partial class HammerBrushWindow
                     throw new InvalidOperationException($"Could not set VisGroup control {id}.");
             }
 
-            Toggle(1192, 1); // existing group
+            if (!create) Toggle(1192, 1); // existing group
             Toggle(1633, 0); // keep other memberships
             Toggle(1635, 0); // don't hide objects
-            var tree = Control(dialog, 1634, "SysTreeView32");
+            var tree = create ? NativeMethods.GetDlgItem(dialog, 1634) : Control(dialog, 1634, "SysTreeView32");
+            if (tree == 0 || !ClassIs(tree, "SysTreeView32")) throw new InvalidOperationException("Manual VisGroup tree unavailable.");
             int count = checked((int)Send(tree, 0x1105)); // TVM_GETCOUNT
-            if (count is <= 0 or > 4096) throw new InvalidOperationException("Unexpected VisGroup tree size.");
+            if (count is < 0 or > 4096 || !create && count == 0) throw new InvalidOperationException("Unexpected VisGroup tree size.");
             var matches = new List<nint>();
             var seen = new HashSet<nint>();
             var pending = new Stack<nint>();
@@ -119,11 +131,42 @@ public sealed partial class HammerBrushWindow
                 pending.Push(Send(tree, 0x110a, 1, node)); // TVGN_NEXT
                 pending.Push(Send(tree, 0x110a, 4, node)); // TVGN_CHILD
             }
-            if (seen.Count != count || matches.Count != 1)
-                throw new InvalidOperationException("Expected one matching existing VisGroup.");
-            if (Send(tree, 0x110b, 9, matches[0]) == 0 || Send(tree, 0x110a, 9) != matches[0])
+            if (seen.Count != count || (create ? matches.Count != 0 : matches.Count != 1))
+                throw new InvalidOperationException(create ? "The new VisGroup name is already present." : "Expected one matching existing VisGroup.");
+            if (create)
+            {
+                Toggle(1643, 1); // new group; preserve all other memberships and visibility
+                var nameField = Edit(dialog, 1009);
+                SetText(nameField, name);
+                if (TerrainControlText(nameField) != name) throw new InvalidOperationException("New VisGroup name was not confirmed.");
+            }
+            else if (Send(tree, 0x110b, 9, matches[0]) == 0 || Send(tree, 0x110a, 9) != matches[0])
                 throw new InvalidOperationException("VisGroup selection did not match.");
+            // Switching existing/new mode can run editor callbacks. Reassert the
+            // additive, non-hiding options after every mode/name/tree change.
+            Toggle(1633, 0);
+            Toggle(1635, 0);
+            beforeAssign?.Invoke();
+            if (expectedBrushId is { } selectedId && expectedFaces is { } faces)
+            {
+                // Last operation before Dialog posts OK. Do not infer identity from bounds,
+                // select another object, or call EnsureReady while our modal dialog is open.
+                if (ActiveDocument(Frame) != Document) throw new InvalidOperationException("Document changed before VisGroup assignment.");
+                VisgroupMembershipPlan.RequireSelection(HammerSelectionStatus.Read(Frame), selectedId, faces);
+            }
         });
+    }
+
+    private static unsafe string TerrainControlText(nint control)
+    {
+        int length = checked((int)Send(control, 0x000e)); // WM_GETTEXTLENGTH, system-marshalled across processes
+        if (length is < 0 or > 128) throw new InvalidOperationException("Unexpected VisGroup name length.");
+        var buffer = new char[length + 1];
+        fixed (char* text = buffer)
+        {
+            if (Send(control, 0x000d, buffer.Length, (nint)text) != length) throw new InvalidOperationException("VisGroup name read-back changed.");
+        }
+        return new string(buffer, 0, length);
     }
 
     private static unsafe string TerrainTitle(nint document)

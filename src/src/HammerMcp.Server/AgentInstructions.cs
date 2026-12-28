@@ -15,7 +15,20 @@ internal static class AgentInstructions
         sounds, sound script names (Ambient.Wind), sprites and particles of the game by name (loose files and VPKs) - use
         its keyValue for model / material / message keyvalues instead of guessing paths.
 
-        Source 1 Preview 7 terrain, vision and workshop, when listed by tools/list
+        Source 1 Preview 8 terrain, vision and workshop, when listed by tools/list
+        - For local CLI --stdio --auto, editor_session lists editors even if no target is attached. Use the exact
+          pid, started string and expectedMap from list to select the intended active VMF. Remember the project only
+          when requested. If the remembered VMF is inactive, use locate then editor_document inspect and activate
+          by full path. Reuse an existing tab. Open a file only on request, and leave unexpected dialogs to the user.
+          Select again after an intentional project switch. Always recheck hammer_status before editing.
+        - On explicit request after installing compatible adapter files, adapter_refresh can update our connection
+          in place. Check its result and hammer_status, discard revision tokens, then read the current scene.
+          Do not close the editor or another client's connection. A new server executable needs a new MCP session.
+        - model_pick_live uses projectionId to test static LOD0 model triangles, with geometric occlusion caveats.
+          visgroup_membership_live checks one world brush via editor dialogs and two temporary exports at commit.
+          prefab_complex_live can create ungrouped plain solids and points with I/O together on nativePointInsert.
+          Review both hashes and liveCommitAvailable first. Grouped or lossy inputs remain preview-only.
+          playtest_report reads supplied game artifacts. It does not run the game or prove collision or movement.
         - Use the running tool schema and hammer_status capabilities. A server update alone does not grant an older
           adapter nativeWorkshop, nativeMaterials, nativeEntityEdit or editorFrame support. Keep the full opaque scene/terrain
           revision, such as s1726555574849-7/1725408268659-2. A spatial revision or saved hash is a different token.

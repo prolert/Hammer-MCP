@@ -12,6 +12,25 @@ public sealed class WorkshopPlanTests
     };
 
     [Fact]
+    public void InsertPointsRequiresRealOriginsAndValidClassAndFields()
+    {
+        var e = Entities[200] with { Connections = [new("OnTrigger", "test", "Enable", "", 0, -1)] };
+        var plan = WorkshopPlan.Insert([], [e]);
+        Assert.Equal(1, plan.Count);
+        Assert.Equal(7, BitConverter.ToInt32(Convert.FromHexString(plan.Packet), 4));
+        Assert.Empty(plan.Entities);
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { Hidden = true }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { Origin = null }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { HasBrushes = true }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { ClassName = "worldspawn" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { ClassName = "func_detail" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { ClassName = "logic relay" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { Origin = new Vector3(float.NaN) }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], [e with { KeyValues = new Dictionary<string, string> { ["model"] = "*2" } }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([], Enumerable.Repeat(e,257).ToArray()));
+    }
+
+    [Fact]
     public void InsertionsAndTextureUpdatesCannotSmuggleGeometryOrInvalidFields()
     {
         var box = Assert.Single(WorkshopPlan.Build(Brushes, Entities,

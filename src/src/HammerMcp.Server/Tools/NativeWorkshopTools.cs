@@ -9,7 +9,8 @@ namespace HammerMcp.Server.Tools;
 public sealed record WorkshopResult(bool Ok, string Mode, string Message, string? Revision = null,
     int[]? EditedBrushes = null, int[]? RemovedBrushes = null, int[]? EditedEntities = null,
     int NewBrushCount = 0, int[]? CreatedBrushIds = null, int UndoSteps = 0, bool? Minimized = null,
-    double? UiMs = null, int? PayloadBytes = null, string? Warning = null);
+    double? UiMs = null, int? PayloadBytes = null, string? Warning = null,
+    int[]? CreatedEntityIds = null, int NewEntityCount = 0);
 
 [McpServerToolType]
 [SupportedOSPlatform("windows")]
@@ -36,6 +37,12 @@ public sealed class NativeWorkshopTools(TerrainTools terrain)
 
 public sealed partial class TerrainTools
 {
+    internal bool NativePointInsertAvailable => target.Adapter?.CanInsertPoints == true;
+
+    internal WorkshopResult ApplyPrefab(string revision, IReadOnlyList<VmfBrush> solids,
+        IReadOnlyList<VmfEntity> points, bool preview) =>
+        RunWorkshop(revision, preview, "prefab_complex_live", _ => WorkshopPlan.Insert(solids, points));
+
     internal bool NativeMaterialsAvailable => target.Adapter?.CanEditMaterials == true;
 
     internal WorkshopResult ApplyWorkshop(string revision, WorkshopRequest edit, bool preview) =>
@@ -75,13 +82,16 @@ public sealed partial class TerrainTools
                 before = !preview && _world?.Bound == bound ? _world.Value.Read : ReadWorld(bound.Path);
                 if (before.Revision != revision || _world?.Bound != bound) return Refuse("Stale scene. Read scene_live.");
                 plan = prepare(before.Scene);
+                if (plan.NewEntityCount != 0 && !NativePointInsertAvailable)
+                    return Refuse("Require hammer_status.adapter.nativePointInsert.");
                 if (plan.NeedsEntityEdit && !target.Adapter.CanEditEntityData)
                     return Refuse("Require hammer_status.adapter.nativeEntityEdit.");
             }
             var summary = new WorkshopResult(true, "preview", "Planned, no changes.", revision,
                 plan.Updated.Select(b => b.Id).ToArray(), plan.Removed.ToArray(), plan.Entities.Select(e => e.Id).ToArray(),
-                plan.Created.Count, Warning: plan.Created.Count == 0 ? null :
-                    "Hammer assigns new IDs. Re-read after Undo/Redo. Split/merge lose group, visibility and side metadata.");
+                plan.Created.Count, NewEntityCount: plan.NewEntityCount, Warning: plan.Created.Count + plan.NewEntityCount == 0 ? null :
+                    "Hammer assigns new IDs. Re-read after Undo/Redo." +
+                    (plan.Removed.Count > 0 ? " Split/merge lose group, visibility and side metadata." : ""));
             if (preview) return summary;
             return target.Changes.Run(
                 $"Apply {plan.Count} workshop change(s) to {Path.GetFileName(bound.Path)} in one native Undo",
@@ -94,6 +104,7 @@ public sealed partial class TerrainTools
                         {
                             if (Bind().Bound != bound || target.Adapter is not { CanEditScene: true } adapter ||
                                 (plan.NeedsEntityEdit && !adapter.CanEditEntityData) ||
+                                (plan.NewEntityCount > 0 && !adapter.CanInsertPoints) ||
                                 (plan.MaterialChanges.Count > 0 && !adapter.CanEditMaterials) ||
                                 _world?.Bound != bound || _world.Value.Read.Revision != revision)
                                 return Refuse("Active document or snapshot changed. Read scene_live.");
@@ -113,6 +124,7 @@ public sealed partial class TerrainTools
                                 Message = "Applied and verified. Use one Undo to revert.",
                                 Revision = after.Revision,
                                 CreatedBrushIds = ids,
+                                CreatedEntityIds = plan.CreatedEntityIds,
                                 UndoSteps = 1,
                                 Minimized = after.Minimized,
                                 UiMs = after.UiMs,

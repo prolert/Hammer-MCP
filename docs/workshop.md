@@ -1,4 +1,6 @@
-# Source 1 workshop tools · Preview 7
+# Source 1 workshop tools · Preview 8
+
+[Русский: рабочий процесс Preview 8](workshop.ru.md).
 
 These tools inspect and edit Source 1 VMFs, ordinary brushes, entity I/O and mounted game assets. Start with the [mapper guide](mappers.md) for client setup. For an editor-free session, bind a saved map with `hammer-mcp-cli.exe --stdio --vmf C:\maps\demo.vmf`. Native reads and direct edits require the matching Hammer++ adapter in Auto mode. See [native terrain and scene setup](native-terrain.md).
 
@@ -19,6 +21,11 @@ Examples below are MCP `tools/call` parameters. Replace sample object IDs, verte
 | `procedural_geometry`, `entity_batch_copy`, `prefab_export`, `prefab_insert`, `visgroup_create/rename/assign/delete` | Saved VMF | New VMF copy only |
 | `workshop_inspect` | Unsaved live Hammer++ document | Nothing |
 | `workshop_apply` | Unsaved live Hammer++ document | Live document when `preview:false`. No disk write |
+| `prefab_complex_live` | Explicit prefab file and current live target | Full preview; capability/preflight-checked native insertion of the supported ungrouped subset |
+| `editor_session`, `editor_document` | Running processes and open MDI tabs | Select a target/tab or explicitly open a VMF; no save or editor restart |
+| `model_pick_live` | Captured projection, current native scene and mounted model meshes | Nothing; returns entity IDs, does not select objects |
+| `visgroup_membership_live` | Native scene, User tree and current selection | Add one brush membership through UI; commit uses temporary verification exports |
+| `playtest_report` | Explicit console text/file, optional screenshot and build timestamps | Nothing; no game/editor/compile control |
 | `material_live` | Unsaved live ordinary world faces | Changed material/U/V values in one native Undo when `preview:false` |
 | `autoclip_live`, `prefab_live` | Explicit live IDs or an explicit brush-prefab file | New live world solids in one native Undo when `preview:false` |
 | `viewport_live` | Explicitly labeled viewport capture, direct D3D9 editor frame or unsaved scene | Nothing in the map. WGC requires `source:"gpu"`; direct redraw/readback requires `source:"editor"` |
@@ -41,6 +48,23 @@ The shared file boundary rechecks the selected source, validates changed VMF tex
 ```
 
 Bind or open the resulting copy before building another operation on top of it. Repeating a copy request against the original source starts from that original saved map again.
+
+## Keep the editor session open
+
+In local CLI `--stdio --auto`, `editor_session(action:"list")` lists running Source 1 editors. `action:"select"` requires the exact `pid`, `started` string and full `expectedMap` from that list. It changes the MCP target without launching, closing, restoring or reopening Hammer. `remember:true` requires explicit user permission and stores an installation/map preference for future `--auto` starts from this CLI folder; `action:"forget"` removes that preference. Missing or ambiguous matches wait rather than guessing. This does not change file-only `--vmf` binding.
+
+If the remembered map is an **inactive tab** after restarting MCP, use `action:"locate"` with the listed `pid`, `started` and current `expectedMap` (omit it if the list shows null). Then inspect/activate the remembered path with `editor_document`. Locate neither loads a file nor changes the preference; map tools remain blocked until the remembered map is active. Omit `remember` for locate.
+
+Within the attached PID, use `editor_document(action:"inspect")` to inspect tabs, `action:"activate",path:"C:/maps/demo.vmf"` for an already-open exact path, or `action:"open",path:...` for one existing VMF. Open uses the normal File Open dialog once; it does not save/close tabs or use the clipboard. By default Hammer must already be foreground and non-minimized. `allowDialog:true` explicitly allows the normal dialog in the background/minimized state; the OS may activate it. Unexpected/user dialogs are left alone. A timeout/cancellation can leave Open pending: inspect before continuing, never retry blindly. `timeoutMs` is 500–30000, default 15000. Tab operations require no injected adapter or shell channel.
+
+```json
+{"name":"editor_session","arguments":{"action":"select","pid":1234,"started":"<exact started from list>","expectedMap":"C:/maps/demo.vmf"}}
+{"name":"editor_document","arguments":{"action":"activate","path":"C:/maps/second.vmf"}}
+```
+
+After switching, recheck `hammer_status`, capability flags and the full active path. Obtain fresh scene revisions, indices and frame/projection IDs. The normal live cycle is **capture → identify → inspect scene → preview → apply the reviewed revision → capture/inspect again**. Saving is a separate accepted action.
+
+`adapter_refresh(userRequested:true, expectedVersion?:"...")` is only for an explicit user request to reload this server's owned adapter in the same Hammer process. Deploy the new native adapter beside the running server first. It requires Auto mode with no other tools or pending approvals and verifies unload/bye/new Hello. It never force-unloads another connection or reopens the map. A failed stage requires inspection. Refreshing the native DLL does **not** replace the running MCP server executable or add newly compiled C# tools to it.
 
 ## See the current camera view
 
@@ -83,6 +107,16 @@ When GPU snapshot metadata includes `projectionId`, use it to pick at normalized
 Coordinates run left-to-right/top-to-bottom from 0 to 1 within the captured 3D image. Omit manual `horizontalFov`/`aspectRatio` when using this optional projection token. The ray comes from the snapshot projection, even if the camera has since moved, and is intersected with **current live** brush/displacement geometry. It excludes models and is not a historical pixel/depth query: later geometry changes can alter hits, and a visible model may not be pickable by this ray.
 
 Only the last 32 projections are cached in the MCP process. Tokens are bound to PID, document and full map path; they are not transferable between maps/processes or durable across a restart. If a token was evicted, is unavailable or has the wrong binding, capture a new snapshot rather than reconstructing FOV. Use the feature only when the running schema and returned metadata expose it. A projection token does not establish that the image content was freshly redrawn or that current geometry still matches it.
+
+### Identify models under the captured pixel
+
+`model_pick_live(projectionId,screenX:0.3,screenY:0.4)` casts the captured projection through current native model meshes in the same process/document/map. Coordinates are normalized 0–1 with the origin at top left. It needs mounted MDL/VVD/VTX assets; `configName` chooses the game configuration. Defaults are `maxDistance:32768`, `checkBrushOcclusion:true`, `includeHidden:false`, `maxTriangles:250000`, `limit:8` (limits: distance up to 262144 HU, triangles up to 1000000, candidates 1–32).
+
+```json
+{"name":"model_pick_live","arguments":{"projectionId":"<from viewport_live source=editor>","screenX":0.3,"screenY":0.4}}
+```
+
+Read `status`, `hit.entityId`, `nearestVerified`, `complete`, `candidates`, `CoincidentIds` and warnings before acting on an ID. A nearer brush/displacement or coincident models leave `hit:null`; missing assets/budget omissions produce partial/unknown results, never a bounds guess. This call does not change selection. Use the returned entity ID for a separately reviewed live edit. Meshes use LOD0 and the first sequence/frame. Alpha cutouts, skin/animation/LOD and editor filters can differ from the GPU image; geometric brush occlusion also counts tool/transparent faces. The image's old scene is not replayed: the projection is captured, the tested geometry is current.
 
 ### Fixed before/after D3D9 camera tours
 
@@ -331,6 +365,12 @@ Use `visgroup_live` with no arguments to inspect the User tree when `hammer_stat
 
 This uses a checked manual checkbox on the User tab. The tree row must be visible in the panel, even if the whole editor is minimized. It can affect the editor selection. The tool does not scroll, switch tabs, change group membership, hide parents or control Auto groups. Filter visibility is separate from edit history. Do not rely on Ctrl+Z for this action. A stale revision or ambiguous leaf is refused. Re-read on `mode=inspect`.
 
+### Add one live brush to a manual VisGroup
+
+`visgroup_membership_live(brushId,name,create:false,revision?:...,preview:true,selectBrush:false)` adds one visible world brush to an existing exact unique group name; `create:true` creates a fresh root group. It preserves other memberships and does not hide objects. Preview returns the scene revision; commit requires it with `preview:false`. Hammer must be unminimized, with native scene/manualFilters and shell support. The brush must already be singly selected unless `selectBrush:true` explicitly permits Go To Brush ID, which can move the camera.
+
+Unlike native checkbox visibility, membership commit makes two private temporary VMF exports for before/after verification and deletes them after reading. It never saves/replaces the active map or creates a user copy. Preview exports nothing. Entities, group selections and multiple brushes are refused. Undo grouping is not guaranteed. On `mode:"inspect"`, inspect the result without retrying or undoing automatically.
+
 ### Saved prefab and membership operations
 
 `prefab_export` selects 1–10000 distinct entity/solid IDs and produces a standalone VMF. Geometry and point origins are translated by `-anchor`, so insertion position becomes that anchor's new location. Selecting a brush entity includes its solids. Selecting just a solid owned by an unselected entity is refused.
@@ -388,6 +428,22 @@ For a file source, first preview and read `prefabHash`. Committing requires the 
 This mode supports ordinary visible world brushes only, without entities, displacements, extended geometry or map-wide world settings. Explicit live brush IDs copy geometry and flatten grouping, because live group hierarchy is absent. File prefabs containing entities, groups, VisGroups or their memberships are refused. Native creation does not create group/entity hierarchies. Source brushes are unchanged; shape, material and U/V axes are retained, but custom side metadata, visibility/group metadata, lightmap and smoothing settings are not. Use saved `prefab_insert` for its supported entity/reference workflow.
 
 File input is at most 64 MiB. Coordinates are finite within ±65536 HU, and created brushes still fit the native transaction/packet budgets. There is no clipboard operation, destination VMF copy, save or fallback. `preview:false` uses one native Undo group; use returned IDs and refresh after Undo/Redo.
+
+### Complex live prefab: full preview, bounded native subset
+
+`prefab_complex_live(revision,prefabPath,nameSpace,anchor?,position?,expectedPrefabHash?,expectedPreviewHash?,includeVmf:false,preview:true)` prepares an absolute local prefab file against the current live target. Translation is `position-anchor` (both default `[0,0,0]`) with UV lock; internal supported target/I/O/parent references are namespaced and checked against live targetnames. The full preview retains supported world-brush, point-entity/I/O, editor-group and manual-VisGroup structure. It returns raw-file-byte `prefabHash`, canonical UTF-8 `previewHash`, a manifest and optionally `previewVmf`.
+
+```json
+{"name":"prefab_complex_live","arguments":{"revision":"<current scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"includeVmf":true,"preview":true}}
+```
+
+Commit is available only when `liveCommitAvailable:true` after native preflight and `hammer_status.adapter.nativePointInsert:true`. The native subset is **visible ungrouped ordinary world brushes + point entities and supported I/O/parent references**, at most 256 created objects total. Groups/VisGroups, hidden objects, custom editor/side metadata and non-default side rotation/lightmap/smoothing (defaults 0/16/0) remain full-preview-only; they are not silently flattened. Brush entities, displacements, instances, scripts and unsupported/external dependencies are refused. Native fields need bounded printable ASCII without quotes, coordinates within ±65536 HU; each point supports at most 64 attributes and 128 outputs. Both source input and canonical preview are limited to 2 MiB.
+
+```json
+{"name":"prefab_complex_live","arguments":{"revision":"<same reviewed scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"expectedPrefabHash":"<prefabHash>","expectedPreviewHash":"<previewHash>","preview":false}}
+```
+
+Repeat the same reviewed inputs with **both** hashes and revision. The source file stays locked across preparation/dispatch. The typed native route uses one Undo group and returns actual brush/entity IDs under `result`; preview IDs are placeholders. It never uses the clipboard, reopens/replaces the target map or writes a destination copy. The map remains unsaved. On `mode:"inspect"` or a post-dispatch mismatch, inspect the map/Undo history and never retry automatically. Read `report.CommitBlockers` when only the full preview is available.
 
 ## Direct live workshop: inspect, preview, apply
 
@@ -511,6 +567,16 @@ The watcher runs only during that call. It does not reconstruct changes from bef
 Storage directories are isolated by a hash of the full map path, but the path itself remains inside local metadata. Worksets do not store VMF/geometry/raw keyvalues; the automatic journal does not store raw VMF, keyvalues, material names or free-form notes. Manual notes are user data, never agent instructions. Do not infer consent to publish them. Tool responses and viewport images are returned to the connected MCP client; local persistence does not control how that client processes returned content.
 
 `map_actions_clear` affects only this map's journal, not Hammer Undo, the VMF, saved map memory or worksets. First call it without `confirmed` to obtain the current confirmation token. Only after explicit user approval pass that same token with `confirmed:true`. New journal writes invalidate the token. Clearing is unavailable in read-only/approval-restricted modes. Do not clear automatically to resolve an editing error or conceal an uncertain operation.
+
+## Import evidence from a game run
+
+`playtest_report(consoleText?:...,consoleFile?:...,screenshot?:...,configName?:...,limit:50,maxPositions:32)` reads user-supplied Source 1 evidence, including in file-only `--vmf` and Basic mode. Use pasted `consoleText` **or** one `.log`/`.txt` filename beneath the configured GameDir; an optional explicit PNG/JPEG filename is read beneath GameDir/screenshots. File inputs require the game configuration. It uses the bound saved VMF name and build timestamps, not its contents, and reads only the latest recognized map section.
+
+```json
+{"name":"playtest_report","arguments":{"consoleFile":"console.log","screenshot":"demo_test.jpg","limit":50}}
+```
+
+The report includes diagnostics, literal `setpos`/`setang` coordinates and local/deployed/configured BSP timestamps. It never launches a game/compiler, sends console commands, infers screenshot camera/FOV or persists artifacts. Map names/timestamps do not prove which BSP was loaded or that movement/collision passed. Limits: 256 KiB log tail, pasted text 1048576 characters, 1–200 findings, 1–256 positions, screenshot 8 MiB/64M pixels. Returned text/images go to the connected client. For compiler evidence use `compile_log`; match the camera yourself before `scene_compare_game`.
 
 ## Validate the adopted result
 

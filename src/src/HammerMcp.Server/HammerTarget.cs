@@ -27,7 +27,49 @@ public sealed class HammerTarget
     public int? AttachedPid { get { lock (_attachmentLock) return _attachedPid; } }
 
     /// <summary>Pin one complete MCP tool call to its original connection, including across awaits.</summary>
-    public IDisposable BeginOperation() => _operations.Begin();
+    private bool _changingSession;
+    private readonly AsyncLocal<bool> _documentControl = new();
+    internal CliConnection? Sessions { get; set; }
+    internal ProjectBinding? PinnedProject { get; set; }
+    internal bool ChangingSession { get { lock (_attachmentLock) return _changingSession; } }
+
+    public IDisposable BeginOperation() => TryBeginOperation(null) ??
+        throw new InvalidOperationException("Hammer connection is changing.");
+
+    // A session change must not interrupt a tool, pending approval or camera tour.
+    // The session tool itself does not inherit the previous target epoch.
+    internal IDisposable? TryBeginOperation(string? tool)
+    {
+        lock (_attachmentLock)
+        {
+            if (_changingSession) return null;
+            bool switching = tool == "editor_session";
+            if (switching)
+            {
+                if (_operations.ActiveOperations != 0) return null;
+                _changingSession = true;
+                return new SessionLease(this);
+            }
+            if (tool is not ("editor_document" or "adapter_refresh")) return _operations.Begin();
+            if (_operations.ActiveOperations != 0) return null;
+            _changingSession = true;
+            _documentControl.Value = tool == "editor_document";
+            return new SessionLease(this, _operations.Begin());
+        }
+    }
+
+    private sealed class SessionLease(HammerTarget target, IDisposable? call = null) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (target._attachmentLock)
+            {
+                call?.Dispose();
+                target._documentControl.Value = false;
+                target._changingSession = false;
+            }
+        }
+    }
 
     /// <summary>The CLI waits for in-flight calls to finish before publishing a replacement process.</summary>
     public int ActiveOperations => _operations.ActiveOperations;
@@ -110,7 +152,10 @@ public sealed class HammerTarget
             if (!_operations.IsCurrent || _attachedPid is not { } pid
                 || (_attachedStartedUtcTicks is { } started && StartedUtcTicks(pid) != started))
                 return null;
-            return HammerProcess.Refresh(pid);
+            var editor = HammerProcess.Refresh(pid);
+            if (!_documentControl.Value && PinnedProject is { } pin && !pin.Matches(editor?.OpenMapPath))
+                return null;
+            return editor;
         }
     }
 

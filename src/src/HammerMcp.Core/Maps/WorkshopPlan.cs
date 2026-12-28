@@ -24,10 +24,13 @@ public sealed class WorkshopPlan
     public List<VmfBrush> Created { get; } = [];
     public List<int> Removed { get; } = [];
     public List<WorkshopEntity> Entities { get; } = [];
+    private readonly List<(string ClassName, WorkshopEntity Edit)> _points = [];
+    public int NewEntityCount => _points.Count;
+    public int[] CreatedEntityIds { get; private set; } = [];
     public bool NeedsEntityEdit => Entities.Any(e => e.Extended);
     public string Packet { get; private set; } = "";
     private readonly Dictionary<VmfBrush, BrushGeometryMesh> _expected = new(ReferenceEqualityComparer.Instance);
-    public int Count => Updated.Count + Created.Count + Removed.Count + Entities.Count;
+    public int Count => Updated.Count + Created.Count + Removed.Count + Entities.Count + NewEntityCount;
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new ArgumentException(message);
@@ -36,10 +39,13 @@ public sealed class WorkshopPlan
     private readonly Dictionary<int,VmfBrushFace> _materials = [];
     public IReadOnlyCollection<VmfBrushFace> MaterialChanges => _materials.Values;
 
-    public static WorkshopPlan Insert(IReadOnlyList<VmfBrush> solids)
+    public static WorkshopPlan Insert(IReadOnlyList<VmfBrush> solids) => Insert(solids, []);
+
+    public static WorkshopPlan Insert(IReadOnlyList<VmfBrush> solids, IReadOnlyList<VmfEntity> points)
     {
         ArgumentNullException.ThrowIfNull(solids);
-        Check(solids.Count is >= 1 and <= 256, "Insert 1..256 ordinary solids per batch.");
+        ArgumentNullException.ThrowIfNull(points);
+        Check((long)solids.Count + points.Count is >= 1 and <= 256, "Insert 1..256 plain solids and/or point entities.");
         var plan = new WorkshopPlan();
         foreach (var solid in solids)
         {
@@ -47,6 +53,22 @@ public sealed class WorkshopPlan
                 "Only plain visible world solids can be inserted.");
             foreach (var f in solid.Faces) ValidateMaterial(f);
             plan.Created.Add(solid);
+        }
+        foreach (var e in points)
+        {
+            ArgumentNullException.ThrowIfNull(e);
+            Check(!e.Hidden && !e.HasBrushes && e.Origin.HasValue, "Expected visible point entities with an origin.");
+            Field(e.ClassName, 63);
+            var name = e.ClassName.ToLowerInvariant();
+            Check(name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') &&
+                name != "worldspawn" && !name.StartsWith("func_", StringComparison.Ordinal) &&
+                !name.StartsWith("trigger_", StringComparison.Ordinal), "Invalid or unsupported point classname.");
+            var keys = e.KeyValues.Where(k => k.Key.ToLowerInvariant() is not ("id" or "origin" or "classname"))
+                .ToDictionary(k => k.Key, k => k.Value, StringComparer.OrdinalIgnoreCase);
+            var origin = e.Origin!.Value;
+            var edit = new WorkshopEntity(0, keys, [origin.X, origin.Y, origin.Z], e.Connections.ToArray());
+            plan._points.Add((e.ClassName, ValidateEntity(edit,
+                new(0, e.ClassName, null, null, false, false, new Dictionary<string, string>()))));
         }
         plan.Packet = plan.Encode();
         return plan;
@@ -237,45 +259,50 @@ public sealed class WorkshopPlan
             ArgumentNullException.ThrowIfNull(edit);
             if (!unique.Add(edit.Id) || !entities.TryGetValue(edit.Id, out var e) || e.Hidden)
                 throw new ArgumentException("Expected a visible, unique live entity ID.");
-            if (edit.Origin != null)
-            {
-                Position(edit.Origin);
-                Check(!e.HasBrushes, "Only point entities support origin changes.");
-            }
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            void Key(string key)
-            {
-                Field(key, 75);
-                Check(seen.Add(key) && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
-                    key.ToLowerInvariant() is not ("origin" or "id" or "classname" or "hammerid" or "model" or "connections"),
-                    "Duplicate or reserved key. Use origin for movement.");
-                Check((e.KeyValues.GetValueOrDefault(key)?.Length ?? 0) <= 1000, "Previous key value is too long.");
-            }
-            foreach (var pair in edit.Set ?? []) { Key(pair.Key); Field(pair.Value, 1000, true); }
-            foreach (var key in edit.DeleteKeys ?? [])
-            {
-                Key(key);
-                Check(e.KeyValues.ContainsKey(key), "Cannot delete a missing property.");
-            }
-            Check(edit.AddOutputs == null || edit.ReplaceOutputs == null, "Specify either addOutputs or replaceOutputs.");
-            Check(edit.ReplaceOutputs == null || !edit.ReplaceOutputs.SequenceEqual(e.Connections), "Output list is unchanged.");
-            var outputs = edit.ReplaceOutputs ?? edit.AddOutputs ?? [];
-            foreach (var c in outputs)
-            {
-                ArgumentNullException.ThrowIfNull(c);
-                Field(c.Output, 120); Field(c.Target, 240); Field(c.Input, 240); Field(c.Parameter, 240, true);
-                Check(float.IsFinite(c.Delay) && c.Delay is >= 0 and <= 86400 && (c.TimesToFire == -1 || c.TimesToFire > 0),
-                    "Expected nonnegative delay and -1 or a positive firing count.");
-            }
-            Check(seen.Count <= 64 && outputs.Length <= 128, "Entity operation too large.");
-            var keys = edit.Set?.Where(k => e.KeyValues.GetValueOrDefault(k.Key) != k.Value).ToDictionary();
-            var pos = edit.Origin is { } point && e.Origin != new Vector3(point) ? point : null;
-            Check(keys is { Count: > 0 } || pos != null || edit.Extended || edit.AddOutputs is { Length: > 0 }, "Empty entity edit.");
-            plan.Entities.Add(edit with { Set = keys, Origin = pos });
+            plan.Entities.Add(ValidateEntity(edit, e));
         }
         Check(plan.Count is >= 1 and <= 256, "Batch must contain 1..256 changes.");
         plan.Packet = plan.Encode();
         return plan;
+    }
+
+    private static WorkshopEntity ValidateEntity(WorkshopEntity edit, VmfEntity e)
+    {
+        if (edit.Origin != null)
+        {
+            Position(edit.Origin);
+            Check(!e.HasBrushes, "Only point entities support origin changes.");
+        }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Key(string key)
+        {
+            Field(key, 75);
+            Check(seen.Add(key) && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
+                key.ToLowerInvariant() is not ("origin" or "id" or "classname" or "hammerid" or "model" or "connections"),
+                "Duplicate or reserved key. Use origin for movement.");
+            Check((e.KeyValues.GetValueOrDefault(key)?.Length ?? 0) <= 1000, "Previous key value is too long.");
+        }
+        foreach (var pair in edit.Set ?? []) { Key(pair.Key); Field(pair.Value, 1000, true); }
+        foreach (var key in edit.DeleteKeys ?? [])
+        {
+            Key(key);
+            Check(e.KeyValues.ContainsKey(key), "Cannot delete a missing property.");
+        }
+        Check(edit.AddOutputs == null || edit.ReplaceOutputs == null, "Specify either addOutputs or replaceOutputs.");
+        Check(edit.ReplaceOutputs == null || !edit.ReplaceOutputs.SequenceEqual(e.Connections), "Output list is unchanged.");
+        var outputs = edit.ReplaceOutputs ?? edit.AddOutputs ?? [];
+        foreach (var c in outputs)
+        {
+            ArgumentNullException.ThrowIfNull(c);
+            Field(c.Output, 120); Field(c.Target, 240); Field(c.Input, 240); Field(c.Parameter, 240, true);
+            Check(float.IsFinite(c.Delay) && c.Delay is >= 0 and <= 86400 && (c.TimesToFire == -1 || c.TimesToFire > 0),
+                "Expected nonnegative delay and -1 or a positive firing count.");
+        }
+        Check(seen.Count <= 64 && outputs.Length <= 128, "Entity operation too large.");
+        var keys = edit.Set?.Where(k => e.KeyValues.GetValueOrDefault(k.Key) != k.Value).ToDictionary();
+        var pos = edit.Origin is { } point && e.Origin != new Vector3(point) ? point : null;
+        Check(keys is { Count: > 0 } || pos != null || edit.Extended || edit.AddOutputs is { Length: > 0 }, "Empty entity edit.");
+        return edit with { Set = keys, Origin = pos };
     }
 
     static void Field(string text, int length, bool empty = false) =>
@@ -312,10 +339,22 @@ public sealed class WorkshopPlan
             if (!after.Brushes.TryGetValue(b.Id, out var actual) || !Matches(b, actual, true))
                 throw new InvalidDataException($"Brush #{b.Id} did not match the planned faces.");
         var added = after.Brushes.Values.Where(b => !before.Brushes.ContainsKey(b.Id)).ToList();
-        if (added.Count != Created.Count || Removed.Any(after.Brushes.ContainsKey) ||
+        var newPoints = after.Entities.Values.Where(e => !before.Entities.ContainsKey(e.Id)).ToList();
+        if (newPoints.Count != NewEntityCount || added.Count != Created.Count || Removed.Any(after.Brushes.ContainsKey) ||
             !after.ChangedBrushes(before).ToHashSet().SetEquals(Updated.Select(b => b.Id).Concat(Removed).Concat(added.Select(b => b.Id))) ||
-            !after.ChangedEntities(before).ToHashSet().SetEquals(Entities.Select(e => e.Id)))
+            !after.ChangedEntities(before).ToHashSet().SetEquals(Entities.Select(e => e.Id).Concat(newPoints.Select(e => e.Id))))
             throw new InvalidDataException("Unexpected set of changed brushes or entities.");
+        var pointIds = new List<int>();
+        foreach (var (className, edit) in _points)
+        {
+            var match = newPoints.Find(p => !p.Hidden && !p.HasBrushes && p.ClassName == className &&
+                p.Origin == new Vector3(edit.Origin!) && edit.Set!.All(k => p.KeyValues.GetValueOrDefault(k.Key) == k.Value) &&
+                p.Connections.SequenceEqual(edit.AddOutputs!)) ??
+                throw new InvalidDataException("Inserted point did not match its planned origin, properties and outputs.");
+            pointIds.Add(match.Id);
+            newPoints.Remove(match);
+        }
+        CreatedEntityIds = pointIds.ToArray();
         var result = new List<int>();
         foreach (var b in Created)
         {
@@ -353,9 +392,13 @@ public sealed class WorkshopPlan
                 writer.Write(f.Id); Write(f.Material); Write(f.UAxis!); Write(f.VAxis!);
             }
         }
-        foreach (var e in Entities)
+        foreach (var e in Entities) Entity(e, null);
+        foreach (var (className, edit) in _points) Entity(edit, className);
+
+        void Entity(WorkshopEntity e, string? className)
         {
-            writer.Write(e.Extended ? 6 : 2); writer.Write(e.Id);
+            writer.Write(className != null ? 7 : e.Extended ? 6 : 2); writer.Write(e.Id);
+            if (className != null) Write(className);
             writer.Write(e.Origin == null ? 0 : 1);
             if (e.Origin != null) foreach (var f in e.Origin) writer.Write(f);
             writer.Write(e.Set?.Count ?? 0);

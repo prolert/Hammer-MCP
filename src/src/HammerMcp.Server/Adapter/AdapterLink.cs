@@ -10,7 +10,7 @@ namespace HammerMcp.Server.Adapter;
 /// disconnect) and pushes the server state, the build profile, chat lines and the live log to it.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class AdapterLink
+public sealed partial class AdapterLink
 {
     private static readonly string ServerVersion =
         typeof(AdapterLink).Assembly.GetName().Version?.ToString(3) ?? "0";
@@ -19,6 +19,7 @@ public sealed class AdapterLink
     private readonly ActivityLog log;
     private readonly HammerRegistry registry;
     private AdapterClient? _client;
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private volatile bool _logLive; // the user opened Activity log in Hammer: push every new line
 
     public AdapterLink(HammerTarget target, ActivityLog log, HammerRegistry registry)
@@ -49,6 +50,13 @@ public sealed class AdapterLink
     /// <summary>Injects the adapter into the attached Hammer (if it is not there yet) and connects to it.</summary>
     public async Task<string> ConnectAsync(HammerBuild? build, CancellationToken cancel = default)
     {
+        await _lifecycleGate.WaitAsync(cancel);
+        try { return await ConnectCoreAsync(build, cancel); }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    private async Task<string> ConnectCoreAsync(HammerBuild? build, CancellationToken cancel)
+    {
         if (Connected)
             return $"already connected to {Hello!.Adapter}";
         var process = target.Current() ?? throw new InvalidOperationException("no Hammer is attached");
@@ -67,6 +75,13 @@ public sealed class AdapterLink
     /// </summary>
     public async Task<string?> ConnectExistingAsync(CancellationToken cancel = default)
     {
+        await _lifecycleGate.WaitAsync(cancel);
+        try { return await ConnectExistingCoreAsync(cancel); }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    private async Task<string?> ConnectExistingCoreAsync(CancellationToken cancel)
+    {
         if (Connected || target.AttachedPid is not { } pid || !File.Exists($@"\\.\pipe\{AdapterClient.PipeName(pid)}"))
             return null;
         try
@@ -80,9 +95,15 @@ public sealed class AdapterLink
         }
     }
 
-    private async Task<string> OpenAsync(int pid, TimeSpan timeout, CancellationToken cancel)
+    private async Task<string> OpenAsync(int pid, TimeSpan timeout, CancellationToken cancel, AdapterHello? expected = null)
     {
         var client = await AdapterClient.ConnectAsync(pid, timeout, cancel);
+        if (client.Hello.Pid != pid || expected is not null &&
+            (client.Hello.Build != expected.Build || !string.Equals(client.Hello.EditorSha256, expected.EditorSha256, StringComparison.OrdinalIgnoreCase)))
+        {
+            await client.DisposeAsync();
+            throw new IOException("The new adapter Hello does not match the requested editor; the pipe was released without sending unload.");
+        }
         client.Menu += OnMenu;
         client.Chat += OnChat;
         client.SelectionSent += OnSelectionSent;
@@ -116,8 +137,28 @@ public sealed class AdapterLink
     /// <summary>Asks the adapter to unload itself (its menu disappears; Hammer keeps running).</summary>
     public async Task DisconnectAsync()
     {
-        if (_client is { } c)
-            await c.UnloadAsync();
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (_client is { } c) await c.UnloadAsync();
+        }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    /// <summary>Release this server's pipe only. The previous editor's adapter remains installed and available.
+    /// The caller must serialize attachment changes and wait for in-flight operations and pending approvals first.</summary>
+    internal async Task ReleaseConnectionAsync()
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            var client = _client;
+            _client = null;
+            _logLive = false;
+            SentSelection = null;
+            if (client is not null) await client.DisposeAsync();
+        }
+        finally { _lifecycleGate.Release(); }
     }
 
     /// <summary>Sends the current state (pause, mode) to Hammer's MCP menu.</summary>
@@ -153,6 +194,7 @@ public sealed class AdapterLink
 
     public bool CanUseScene => CanUseTerrain && Hello?.SceneProtocol == 1;
     public bool CanEditScene => CanUseScene && Hello?.WorkshopProtocol == 1;
+    public bool CanInsertPoints => CanEditScene && Hello?.PointProtocol == 1;
     public bool CanFilter => CanEditScene && Hello?.FilterProtocol == 1;
 
     internal Task<JsonObject> ManualFiltersAsync(nint document, string? revision = null, int group = -1,
@@ -232,6 +274,7 @@ public sealed class AdapterLink
 
     private async Task<JsonObject> AskLiveAsync(JsonObject command, CancellationToken cancel)
     {
+        if (_refreshActive) throw new InvalidOperationException("The adapter is being refreshed; retry after the new Hello is verified.");
         if (_client is not { Connected: true } c)
             throw new InvalidOperationException("the adapter is not connected (Advanced mode: Connect adapter)");
         if (!CanReadLive)
@@ -321,7 +364,7 @@ public sealed class AdapterLink
                 break;
             case "disconnect":
                 log.Write("adapter: disconnect requested in Hammer");
-                await c.UnloadAsync();
+                await DisconnectAsync();
                 break;
         }
     }

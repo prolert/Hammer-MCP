@@ -944,7 +944,7 @@ std::string Hello() {
     return std::string("{\"type\":\"hello\",\"adapter\":\"") + kAdapterId + "\",\"version\":\"" HMCP_NATIVE_VERSION "\",\"pid\":" +
            std::to_string(GetCurrentProcessId()) + ",\"build\":\"" + g_build + "\",\"support\":\"" + g_support +
            "\",\"editorSha256\":\"" + g_sha + "\"" +
-           (terrain::Supported(g_build, g_sha) ? ",\"terrainProtocol\":1,\"sceneProtocol\":1,\"workshopProtocol\":1,\"materialProtocol\":1,\"entityEditProtocol\":1,\"editorFrameProtocol\":1,\"filterProtocol\":1}" : "}");
+           (terrain::Supported(g_build, g_sha) ? ",\"terrainProtocol\":1,\"sceneProtocol\":1,\"workshopProtocol\":1,\"materialProtocol\":1,\"entityEditProtocol\":1,\"editorFrameProtocol\":1,\"filterProtocol\":1,\"pointProtocol\":1}" : "}");
 }
 
 bool WriteAll(HANDLE pipe, const std::string& line) {

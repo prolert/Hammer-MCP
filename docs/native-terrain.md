@@ -66,6 +66,22 @@ Run the following command on the same desktop as a fresh disposable copy of the 
 dotnet run --file src/tests/TerrainNativeSmoke.cs -- C:\tools\hammer-mcp-cli.exe 1234 C:\maps\lab-copy.vmf samples/terrain-lab.vmf --edit-lab
 ```
 
+### Preview 8 session and live edit checks
+
+On an isolated Windows desktop with Hammer++ 8873 x64, two open editors were selected by PID, process start time and full path in 69 and 51 ms. After restarting the CLI with the wrong tab active, the remembered project remained write-blocked until its tab was reactivated. A separate refresh from the previous adapter took 164 ms and retained camera, unsaved geometry and Undo. These are individual observations.
+
+A synthetic room containing ten world brushes, eight point entities and two displacement surfaces was used for a single +8 HU vertical translation. Each row gives the median of 11 local MCP requests or sequences after one warm-up, in the same unminimized editor. After every move and Undo, separate live face reads confirmed the six side IDs and expected elevation. These extra reads and Undo were outside the timed interval.
+
+| Operation | Median | Relative to develop |
+| --- | ---: | ---: |
+| [EpicMorg develop fa4ced7](https://github.com/EpicMorg/Hammer-MCP/commit/fa4ced736624ea59dfebe97190bf13d77b9f9229) `move_brush` | 422.3 ms | 1× |
+| Preview 8 `workshop_apply` with an existing revision | 8.4 ms | 50.3× |
+| Preview 8 `scene_live`, preview and apply | 20.6 ms | 20.5× |
+
+The first cold call in each series took 434.0, 75.5 and 159.3 ms respectively. The comparison covers one small-map editing operation. Larger maps, capture and compilation have different costs.
+
+The same editor created a separate prefab consisting of a world brush and two linked point entities in one minimized transaction. One Undo removed all three. Redo restored their IDs and I/O. Saving the room through Hammer and compiling it with the local Half-Life 2 VBSP, VVIS and VRAD succeeded. This fixture does not test in-game behavior.
+
 ### Preview 7 verification and GPU measurements
 
 The optional editor renderer requires `hpp-gmod-8873-x64`, Auto mode, a single 3D pane and the checked shaderapidx9.dll (SHA-256 `6253630b232342a628976ab1a0bcb43caca312028f8636362691914694079777`). The hello flag advertises command availability. The adapter checks the renderer when called. Run the existing smoke command with `HAMMER_MCP_TEST_EDITOR_FRAME=1` to require direct capture and projected picking in addition to the editor tests.

@@ -135,7 +135,7 @@ internal static class MapActivity
         }
         foreach (var f in plan?.MaterialChanges ?? [])
             existing.Add(Side(f.Id, plan!.Updated.First(b => b.Faces.Any(x => x.Id == f.Id)).Id));
-        var entities = plan == null ? current.ChangedEntities(source) : plan.Entities.Select(e => e.Id).ToArray();
+        var entities = plan == null ? current.ChangedEntities(source) : plan.Entities.Select(e => e.Id).Concat(plan.CreatedEntityIds).ToArray();
         foreach (int id in entities.Take(512))
         {
             if (!source.Entities.TryGetValue(id, out var a)) created.Add(Entity(id));

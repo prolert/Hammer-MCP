@@ -8,7 +8,7 @@ namespace HammerMcp.Server.Adapter;
 
 /// <summary>What the adapter says about itself in its first line (<c>hello</c>).</summary>
 public sealed record AdapterHello(string Adapter, string Version, int Pid, string Build, string EditorSha256, string Support = "menu",
-    int TerrainProtocol = 0, int SceneProtocol = 0, int WorkshopProtocol = 0, int MaterialProtocol = 0, int EntityEditProtocol = 0, int EditorFrameProtocol = 0, int FilterProtocol = 0);
+    int TerrainProtocol = 0, int SceneProtocol = 0, int WorkshopProtocol = 0, int MaterialProtocol = 0, int EntityEditProtocol = 0, int EditorFrameProtocol = 0, int FilterProtocol = 0, int PointProtocol = 0);
 
 /// <summary>
 /// Client side of the adapter pipe <c>\\.\pipe\hammer-mcp-adapter-&lt;pid&gt;</c> (protocol: src/native/PROTOCOL.md).
@@ -27,6 +27,9 @@ public sealed class AdapterClient : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private long _lastHeardTicks = DateTime.UtcNow.Ticks; // written by the read loop, read by the ping loop
     private int _closed;
+    private readonly object _requestGate = new();
+    private bool _refreshReserved;
+    private readonly TaskCompletionSource<bool> _unloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public AdapterHello Hello { get; private set; } = null!;
 
@@ -55,7 +58,12 @@ public sealed class AdapterClient : IAsyncDisposable
     {
         var id = "r" + Interlocked.Increment(ref _nextRequest);
         var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _requests[id] = tcs;
+        lock (_requestGate)
+        {
+            if (_refreshReserved) throw new InvalidOperationException("The adapter is reserved for an explicitly requested refresh.");
+            if (!Connected) throw new IOException("The adapter is disconnected.");
+            _requests[id] = tcs;
+        }
         try
         {
             command["id"] = id;
@@ -110,7 +118,8 @@ public sealed class AdapterClient : IAsyncDisposable
                 hello?["materialProtocol"]?.GetValue<int>() ?? 0,
                 hello?["entityEditProtocol"]?.GetValue<int>() ?? 0,
                 hello?["editorFrameProtocol"]?.GetValue<int>() ?? 0,
-                hello?["filterProtocol"]?.GetValue<int>() ?? 0);
+                hello?["filterProtocol"]?.GetValue<int>() ?? 0,
+                hello?["pointProtocol"]?.GetValue<int>() ?? 0);
             _ = Task.Run(client.ReadLoopAsync);
             _ = Task.Run(client.PingLoopAsync);
             return client;
@@ -177,6 +186,30 @@ public sealed class AdapterClient : IAsyncDisposable
 
     /// <summary>Asks the adapter to remove its menu and unload itself; it answers bye and the connection closes.</summary>
     public Task UnloadAsync() => SendAsync(new JsonObject { ["cmd"] = "unload" });
+
+    /// <summary>Reserve only this owned connection, atomically refusing in-flight or newly arriving native requests.</summary>
+    internal IDisposable? TryReserveRefresh()
+    {
+        lock (_requestGate)
+        {
+            if (!Connected || _refreshReserved || !_requests.IsEmpty) return null;
+            _refreshReserved = true;
+            return new RefreshReservation(this);
+        }
+    }
+
+    private sealed class RefreshReservation(AdapterClient owner) : IDisposable
+    {
+        public void Dispose() { lock (owner._requestGate) owner._refreshReserved = false; }
+    }
+
+    /// <summary>A closed pipe alone is insufficient: require the native protocol's explicit bye before permitting reload.</summary>
+    internal async Task UnloadWithByeAsync(TimeSpan timeout, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        await UnloadAsync();
+        if (!await _unloaded.Task.WaitAsync(timeout, cancel)) throw new IOException("The adapter disconnected without acknowledging unload with bye; reload was not attempted.");
+    }
 
     private async Task SendAsync(JsonObject message)
     {
@@ -254,6 +287,7 @@ public sealed class AdapterClient : IAsyncDisposable
             case "pong":
                 break;
             case "bye":
+                _unloaded.TrySetResult(true);
                 Close("the adapter unloaded itself");
                 break;
             case "menu":
@@ -294,6 +328,7 @@ public sealed class AdapterClient : IAsyncDisposable
         if (Interlocked.Exchange(ref _closed, 1) != 0)
             return;
         _stop.Cancel();
+        _unloaded.TrySetResult(false);
         try
         {
             _pipe.Dispose();

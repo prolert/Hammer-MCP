@@ -6,6 +6,7 @@ struct Plane { int id; std::array<float, 9> points; std::string material, u, v; 
 struct ChangeSet {
     int kind{}, id{};
     Address object{};
+    std::string className;
     std::vector<Plane> planes;
     std::vector<std::pair<std::string, std::string>> keys, connections;
     std::array<float, 3> origin{};
@@ -35,19 +36,22 @@ float Coordinate(Input& input) {
 
 void ReadEntity(Input& input, ChangeSet& op, Address base) {
     auto data = op.object + 0x190;
-    Require(Get<Address>(data) == Get<Address>(op.object) + 0x2a8, "Unexpected entity property interface.");
+    const bool create = op.kind == 7;
+    Require(create || Get<Address>(data) == Get<Address>(op.object) + 0x2a8, "Unexpected entity property interface.");
     int moving = input.Next<int>();
-    Require(moving == 0 || moving == 1, "Invalid movement flag.");
+    Require((!create && moving == 0) || moving == 1, "Invalid movement flag.");
     if ((op.move = moving != 0)) {
         for (auto& f : op.origin) f = Coordinate(input);
     }
     int count = input.Next<int>();
     Require(count >= 0 && count <= 64, "At most 64 properties per entity.");
-    std::array<uint8_t, 0x1b2> body;
-    ReadBlock(op.object, body.data(), body.size());
     std::map<std::string, size_t> lengths;
-    std::string row;
-    scene::Properties(row, body.data(), &lengths);
+    if (!create) {
+        std::array<uint8_t, 0x1b2> body;
+        ReadBlock(op.object, body.data(), body.size());
+        std::string row;
+        scene::Properties(row, body.data(), &lengths);
+    }
     std::set<std::string> seen;
     auto readKey = [&](bool deleting) {
         auto key = Text(input, 75);
@@ -91,7 +95,7 @@ void ReadEntity(Input& input, ChangeSet& op, Address base) {
         for (int i = 0; i < deletes; ++i) op.erased.push_back(readKey(true));
     }
     Require((moving || count || outputs || op.replaceOutputs || !op.erased.empty()) &&
-        (op.replaceOutputs || Get<int>(data + 0x90) <= 4096 - outputs), "Too many outputs or empty operation.");
+        (create || op.replaceOutputs || Get<int>(data + 0x90) <= 4096 - outputs), "Too many outputs or empty operation.");
 }
 
 std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
@@ -109,7 +113,19 @@ std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
         auto& op = plan.emplace_back();
         op.kind = input.Next<int>();
         op.id = input.Next<int>();
-        Require(op.kind >= 1 && op.kind <= 6, "Unknown workshop operation.");
+        Require(op.kind >= 1 && op.kind <= 7, "Unknown workshop operation.");
+        if (op.kind == 7) {
+            Require(op.id == 0 && Get<Address>(d.base + 0xc0a258) == d.base + 0x171c30 &&
+                Get<Address>(d.base + 0x9a9890) == d.base + 0x21fcb0, "Incompatible point insertion interface.");
+            op.className = Text(input, 63);
+            for (auto c : op.className)
+                Require(std::isalnum(static_cast<unsigned char>(c)) || c == '_', "Invalid point classname.");
+            auto name = op.className.c_str();
+            Require(_stricmp(name, "worldspawn") && _strnicmp(name, "func_", 5) && _strnicmp(name, "trigger_", 8),
+                "Unsupported point classname.");
+            ReadEntity(input, op, d.base);
+            continue;
+        }
         if (op.kind == 3) Require(op.id == 0, "New brush IDs belong to Hammer.");
         else {
             auto found = objects.find({(op.kind == 2 || op.kind == 6) ? 2 : 1, op.id});
@@ -253,7 +269,16 @@ void Apply(const Document& d, std::vector<ChangeSet>& plan, bool& started) {
     for (const auto& op : plan) if (op.kind <= 2 || op.kind == 5 || op.kind == 6)
         reinterpret_cast<void(*)(Address, Address)>(d.base + 0x89210)(history, op.object);
     for (auto& op : plan) {
-        if (op.kind == 2 || op.kind == 6) Entity(d, op);
+        if (op.kind == 7) {
+            // The editor's point factory registers creation on the current history mark.
+            op.object = reinterpret_cast<Address(*)(Address, const char*, float, float, float)>(d.base + 0xb8280)(
+                d.doc, op.className.c_str(), op.origin[0], op.origin[1], op.origin[2]);
+            Require(op.object && Get<Address>(op.object) == d.base + scene::entityClass &&
+                Get<Address>(op.object + 0x190) == d.base + 0x9a9880, "Unexpected point entity.");
+            op.move = false;
+            Entity(d, op);
+        }
+        else if (op.kind == 2 || op.kind == 6) Entity(d, op);
         else Solid(d, op, history);
     }
     reinterpret_cast<void(*)(Address, int)>(d.base + 0xd2850)(d.doc, 1);

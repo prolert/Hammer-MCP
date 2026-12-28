@@ -15,6 +15,8 @@
     <Compile Include="..\..\src\HammerMcp.Server\PendingChanges.cs" Link="Server\PendingChanges.cs" />
     <Compile Include="..\..\src\HammerMcp.Server\McpServerOptions.cs" Link="Server\McpServerOptions.cs" />
     <Compile Include="..\..\src\HammerMcp.Server\ClientConfigs.cs" Link="Server\ClientConfigs.cs" />
+    <Compile Include="..\..\src\HammerMcp.Server\AgentControl.cs" Link="Server\AgentControl.cs" />
+    <Compile Include="..\..\src\HammerMcp.Server\Adapter\AdapterClient.cs" Link="Server\AdapterClient.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\registry\hammers.json" Link="registry\hammers.json" CopyToOutputDirectory="PreserveNewest" />

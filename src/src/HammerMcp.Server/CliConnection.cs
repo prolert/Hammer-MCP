@@ -10,8 +10,8 @@ namespace HammerMcp.Server;
 
 /// <summary>CLI lifetime attachment. No adapter is created or loaded without the explicit --adapter switch.</summary>
 [SupportedOSPlatform("windows")]
-public sealed class CliConnection(HammerTarget target, ActivityLog log, HammerRegistry registry,
-    McpMode mode, bool auto, bool adapter, int? requestedPid) : IAsyncDisposable
+public sealed partial class CliConnection(HammerTarget target, ActivityLog log, HammerRegistry registry,
+    McpMode mode, bool auto, bool adapter, int? requestedPid, bool allowSessions = false) : IAsyncDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly AutoAttachSelection _selection = new();
@@ -27,6 +27,20 @@ public sealed class CliConnection(HammerTarget target, ActivityLog log, HammerRe
             return;
         if (adapter)
             target.Adapter = new AdapterLink(target, log, registry) { Mode = mode };
+        if (allowSessions && auto && requestedPid == null && mode == McpMode.Auto)
+        {
+            target.Sessions = this;
+            try
+            {
+                _remembered = _preference.Load();
+                target.PinnedProject = _remembered;
+            }
+            catch (Exception ex) when (SessionError(ex))
+            {
+                _preferenceError = ex.Message;
+                Status("Cannot use remembered session. Inspect editor_session before attaching.");
+            }
+        }
         await RefreshAsync(_stop.Token);
         _polling = PollAsync();
     }
@@ -43,6 +57,16 @@ public sealed class CliConnection(HammerTarget target, ActivityLog log, HammerRe
     }
 
     private async Task RefreshAsync(CancellationToken cancel)
+    {
+        await _connectionGate.WaitAsync(cancel);
+        try
+        {
+            if (!target.ChangingSession) await RefreshCoreAsync(cancel);
+        }
+        finally { _connectionGate.Release(); }
+    }
+
+    private async Task RefreshCoreAsync(CancellationToken cancel, bool exact = false)
     {
         try
         {
@@ -61,6 +85,21 @@ public sealed class CliConnection(HammerTarget target, ActivityLog log, HammerRe
                 // --pid never follows a recycled PID into another process incarnation.
                 if (_attached is { } pinned && chosen is { } next && !pinned.SameProcess(next))
                     chosen = null;
+            }
+            else if (_preferenceError != null)
+                chosen = null;
+            else if (target.PinnedProject is { } project)
+            {
+                var observations = running.Select(p => new EditorInstance(Candidate(p, p.MainWindow != 0 &&
+                    p.HasShellChannel && !p.IsSource2) ?? new(0, "", 0, false), p.IsSource2 ? null : p.OpenMapPath)).ToArray();
+                chosen = project.Match(observations, _preferred ?? _attached, exact);
+                if (chosen == null && _attached is { } live && observations.Any(o => live.SameProcess(o.Process)))
+                {
+                    // Hold the existing pipe across tab switches. Current() rejects
+                    // ordinary map work until the bound tab is active again.
+                    Status("Waiting for the selected VMF tab. Use editor_document or editor_session.");
+                    return;
+                }
             }
             else
                 chosen = auto ? _selection.Select(candidates) : null;
@@ -86,10 +125,16 @@ public sealed class CliConnection(HammerTarget target, ActivityLog log, HammerRe
                 }
                 // Refuse pending old-document work before publishing a replacement target.
                 target.Changes.Stop("rejected: Hammer connection changed; reissue this change after checking the new editor");
+                if (target.Changes.Busy)
+                {
+                    Status("waiting for an approved change to finish before reconnecting");
+                    return;
+                }
                 if (target.Adapter is { Connected: true } stale)
-                    try { await stale.DisconnectAsync(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+                    try { await stale.ReleaseConnectionAsync(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
                 target.Attach(chosen.ProcessId);
                 _attached = chosen;
+                if (target.PinnedProject != null) _preferred = chosen;
                 Status($"attached to pid {chosen.ProcessId} {chosen.ExePath}");
             }
 

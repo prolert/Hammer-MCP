@@ -6,6 +6,8 @@
 
 **Terrain & Vision для Source 1** · [Скачать сборку Windows](https://github.com/prolert/Hammer-MCP/releases) · [Быстрый старт на русском](docs/mappers.md#ru) · [Учебная VMF](samples/terrain-lab.vmf) · [Справочник инструментов](docs/workshop.md)
 
+**Повторное подключение.** В локальном `--stdio --auto` выберите открытый проект через `editor_session`. Параметр `remember=true` запоминает путь к редактору и VMF. `editor_document` переключает вкладки, а `adapter_refresh` обновляет совместимый адаптер в работающем Hammer++. [Как это проверить](docs/workshop.ru.md).
+
 **Кадр из свёрнутого Hammer++ и память карты.** В [поддерживаемой сборке](docs/native-terrain.md) `viewport_live(source="editor")` запрашивает кадр Direct3D 9. Выберите точку через `hammer_pick` и `projectionId`. `map_actions` помнит ID и перемещения между сеансами, а `map_workset` проверяет, какие из отмеченных объектов изменились. Прямые правки текстур, связей, PLAYERCLIP и префабов описаны в [справочнике](docs/workshop.md).
 
 **Мастерская карт** добавляет правку вершин и рёбер, создание и разрез брашей, связи сущностей, пакетную трассировку лучей, PLAYERCLIP по моделям, текстуры, генерацию фигур, префабы и VisGroups. Режимы работы с открытой картой и с отдельной копией описаны в [инструкции](docs/mappers.md#ru).
