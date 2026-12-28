@@ -43,6 +43,27 @@ public sealed class LiveSceneTests
         Bytes(w => { Brush(w, owner: 100); Entity(w); Brush(w, 50, 51); }));
 
     [Fact]
+    public void DecodesDuplicateOutputNamesWithoutTurningThemIntoKeys()
+    {
+        static string Signal(string input) => Bytes(w =>
+        {
+            w.Write(3); w.Write(88); w.Write(0); w.Write(0);
+            Vector(w, 10, 20, 30); Text(w, "logic_relay"); w.Write(0); w.Write(2);
+            foreach (var action in new[] { "Enable", input })
+            {
+                Text(w, "OnTrigger"); Text(w, "target"); Text(w, action);
+                Text(w, "x,y"); w.Write(1.25f); w.Write(-1);
+            }
+        });
+        var before = LiveScene.Decode(null, "start", false, 0, 1, 1, "", Signal("Disable"));
+        Assert.Equal(["Enable", "Disable"], before.Entities[88].Connections.Select(c => c.Input));
+        var after = LiveScene.Decode(before, "second", true, 0, 1, 1, "", Signal("Toggle"));
+        Assert.Equal([88], after.ChangedEntities(before));
+        Assert.Empty(after.ChangedBrushes(before));
+        Assert.Throws<InvalidDataException>(() => LiveScene.Decode(null, "start", false, 0, 1, 1, "", Signal("Toggle")[..^4]));
+    }
+
+    [Fact]
     public void ChangesCompareContentAcrossFullRefreshesAndTrackRemovals()
     {
         var before = Start();

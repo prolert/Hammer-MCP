@@ -152,13 +152,25 @@ public sealed class AdapterLink
         hello.Pid == target.AttachedPid && hello.EditorSha256 == "6ea1d26b7f27ed90a91b98df76f9ff04a0d9fcdbef2a77c012bfc1af9de1d095";
 
     public bool CanUseScene => CanUseTerrain && Hello?.SceneProtocol == 1;
+    public bool CanEditScene => CanUseScene && Hello?.WorkshopProtocol == 1;
+    internal Task<JsonObject> EditSceneAsync(nint document, string revision, string sceneRevision, string patch)
+    {
+        if (!CanEditScene || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Use a matching active Hammer++ workshop adapter in Auto mode.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = "scene_edit", ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["revision"] = revision, ["sceneRevision"] = sceneRevision, ["patch"] = patch
+        }, CancellationToken.None);
+    }
+
     internal Task<JsonObject> SceneAsync(nint document, string? revision, string? sceneRevision, int brushId = 0)
     {
         if (!CanUseScene || target.Control.Paused || document == 0)
             throw new InvalidOperationException("Live scene access requires a matching active Hammer++ adapter in Auto mode.");
         return AskLiveAsync(new JsonObject
         {
-            ["cmd"] = "scene_read", ["brushId"] = brushId,
+            ["cmd"] = "scene_read", ["brushId"] = brushId, ["includeOutputs"] = CanEditScene ? 1 : 0,
             ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["revision"] = revision ?? "", ["sceneRevision"] = sceneRevision ?? ""
         }, CancellationToken.None);
@@ -194,7 +206,7 @@ public sealed class AdapterLink
             throw new InvalidOperationException("the adapter is not connected (Advanced mode: Connect adapter)");
         if (!CanReadLive)
             throw new InvalidOperationException($"live reading is not known for build {c.Hello.Build} yet");
-        return await c.RequestAsync(command, TimeSpan.FromSeconds((string?)command["cmd"] is "terrain_edit" or "scene_read" ? 12 : 5), cancel);
+        return await c.RequestAsync(command, TimeSpan.FromSeconds((string?)command["cmd"] is "terrain_edit" or "scene_read" or "scene_edit" ? 12 : 5), cancel);
     }
 
     private void OnSelectionSent(JsonObject selection)

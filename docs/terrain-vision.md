@@ -19,6 +19,8 @@ Start with `hammer_status`. Check the process ID, family, full VMF path, saved m
 
 ## 2. See the area
 
+Use `viewport_live` to try the visible camera view or render the live scene from the current camera if the editor is minimized or its surface is blank. Check `actualViewport` in the first text block. Use `source="scene"` to bypass capture. [Workshop tools](workshop.md) cover spatial queries, solids, entities, assets and copy operations.
+
 - With `hammer_status.adapter.liveScene` in Auto mode, use [scene_live, scene_watch and liveScene views](native-terrain.md#live-scene) for unsaved polygons, entity placements and terrain. These reads work while minimized.
 - `camera_tour` with `action="baseline"`, a short `id` and 1–6 named views stores the actual camera images. Use `action="compare"` with the same ID in the same server to get paired frames, or `forget` to free them. The tour returns to the original pose. Keep the viewport arrangement and FOV fixed. If a render surface is blank or hidden, use the geometry preview.
 - `hammer_pick` intersects a camera ray with saved brush and displacement triangles. At the center no FOV is needed. Off-center coordinates are normalized to 0..1 and require the actual horizontal FOV and viewport aspect ratio. Set `liveScene=true` for unsaved brush and grid geometry. The ray omits props. The `layers` list can reveal a coincident PLAYERCLIP surface.

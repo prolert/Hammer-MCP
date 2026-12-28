@@ -35,7 +35,7 @@ For a preview, stage the operations first and pass each new token to the next to
 
 The optional adapter exposes `hammer_status.adapter.liveScene` for the same verified standalone Hammer++ 8873 x64 build in Auto mode. A saved path identifies the open map. The scene itself comes from the current document. No write, temporary VMF, clipboard operation, camera movement or focus change is needed.
 
-- Start with `scene_live`. Filters include `brushIds`, `entityIds`, `material`, `className`, `includeHidden` and `keys` for entity properties. With `center` and `radius`, the search sphere tests brush bounds from actual polygons or displacement sheets and entity origins. Use `origin` on the entity itself for its current position. Entity connections and editor helpers are outside this snapshot. Counts cover the full document including hidden objects. Filtered results page brushes and entities separately using the same `offset` and `limit`.
+- Start with `scene_live`. Filters include `brushIds`, `entityIds`, `material`, `className`, `includeHidden` and `keys` for entity properties. With `center` and `radius`, the search sphere tests brush bounds from actual polygons or displacement sheets and entity origins. Use `origin` on the entity itself for its current position. Use `entity_io(liveScene=true)` to inspect ordered connections with the workshop adapter. Editor helpers remain outside the snapshot. Counts cover the full document including hidden objects. Filtered results page brushes and entities separately using the same `offset` and `limit`.
 - Pass the latest revision to `scene_watch`. It polls the whole scene for up to 30 seconds. Set `timeoutMs=0` for one read. Each result groups changed, added or removed IDs by kind, capped at 500 per list. The next call takes the returned revision. A different `scene_live` call can replace the observation. Each poll checks the document again. Very short polling intervals on a large map can interrupt interactive editing.
 - `get_live_brush_faces` can read an individual brush without transferring the full scene. It and `list_live_brushes` prefer native reads when available. Choose `native=true` to require this path. Choose `native=false` for legacy export on a restored window. Compare geometry by ID because face order, material case and decimal formatting can differ.
 - Use `scene_render` with `liveScene=true`. Omit both camera vectors to use the current 3D camera pose. The supplied horizontal FOV and image proportions determine the projection. For speed start with `models=false` and `textures=false`. Enable them for a closer look using installed Source assets. The image represents current polygons and prop placements with simplified shading. It cannot reproduce baked lighting, transparency or all editor visibility filters. Only the latest successful frame is pickable. `scene_pick` accepts either one pixel or up to 128 pairs and checks the live revision once per call.
@@ -65,6 +65,25 @@ Run the following command on the same desktop as a fresh disposable copy of the 
 ```powershell
 dotnet run --file src/tests/TerrainNativeSmoke.cs -- C:\tools\hammer-mcp-cli.exe 1234 C:\maps\lab-copy.vmf samples/terrain-lab.vmf --edit-lab
 ```
+
+### Preview 6 measurements
+
+On a separate non-input Windows desktop, Hammer++ 8873 x64 opened disposable copies of a small test map and a 61.5 MB VMF with 14,518 live solids, 7,500 live entities and 4,104 displacement grids. The comparison uses [EpicMorg develop fa4ced7](https://github.com/EpicMorg/Hammer-MCP/commit/fa4ced736624ea59dfebe97190bf13d77b9f9229), [Preview 5](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.5) and this build. Each row measures a specific task using local stdio after two warm-ups. No map data from the large fixture is distributed.
+
+| Task | Upstream median | Preview 5 median | Preview 6 median | Speedup | Trials |
+|---|---:|---:|---:|---:|---:|
+| One world brush, +8 HU vertically, large map | 3442.6 ms | 3492.6 ms | 136.8 ms | 25.2× vs upstream | 7 each |
+| Same translation, nine-brush map | 477.8 ms | 484.7 ms | 50.5 ms | 9.5× vs upstream | 11 each |
+| Eight live surface picks, large map | unavailable | 672.034 ms | 65.282 ms | 10.3× vs Preview 5 | 7 / 11 |
+| One local `scene_live` radius query, large map | unavailable | 63.130 ms | 63.593 ms | about equal | 11 each |
+
+**Translation.** The previous command uses the Transformation dialog. The new `workshop_apply` uses an existing scene revision. Durations include the edit response and its internal checks. They exclude the initial inspection, optional preview, additional geometry checks, Undo, application startup and model inference. Geometry and side identity were checked after each move and Undo. The two commands can handle texture lock differently. Native plane edits keep the existing world-space UV axes. The table compares restored windows on an isolated desktop. The same native operation while minimized took 133.5 ms on the large fixture and 50.6 ms on the small one. A temporary minimized UI boost reduced the small case to 4.7 ms. UI throttling varies, particularly after activation. A typical one-brush reply on the large map carried 1,972 characters of changed geometry. The editor still checks the scene before and after the edit.
+
+**Picking.** Eight individual `hammer_pick` calls with separate camera and scene checks were compared with one `spatial_raycast` using the same eight world rays and a single scene check. All first-hit side IDs matched. With a cold server the initial scene transfer, spatial index construction and first batch took 1.41 seconds. Explicitly reusing a retained snapshot took 1.371 ms median over 21 trials and skipped all checks for editor changes. Use this only for repeated analysis of a fixed snapshot.
+
+**Verification.** On the synthetic map a single history entry combined an existing brush edit, a new solid, point motion, a key change and an additional output. Undo and Redo restored the corresponding geometry and connections. After a save the copy contained 10 brushes, 5 entities and 2 displacements. The saved copy and a separate model-clip fixture passed HL2 VBSP, VVIS and VRAD. These checks cover geometry and compilation. Playtest in the target game before shipping.
+
+See [workshop modes and caveats](workshop.md) and [the native smoke test](../src/tests/TerrainNativeSmoke.cs).
 
 ### Preview 5 measurements
 

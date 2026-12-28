@@ -4,7 +4,9 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Terrain & Vision for Source 1** · [Download for Windows](https://github.com/prolert/Hammer-MCP/releases) · [Mapper quick start](docs/mappers.md) · [Sample VMF](samples/terrain-lab.vmf)
+**Terrain & Vision for Source 1** · [Download for Windows](https://github.com/prolert/Hammer-MCP/releases) · [Mapper quick start](docs/mappers.md) · [Sample VMF](samples/terrain-lab.vmf) · [Workshop guide](docs/workshop.md)
+
+**Workshop** adds vertex and edge editing, native brush creation and cuts, entity I/O, batch ray tests, PLAYERCLIP from model geometry, texture tools, procedural shapes, prefabs and VisGroups. [Check the live and file modes](docs/workshop.md#choose-the-source-and-output-mode) before editing.
 
 Edit terrain, inspect a 3D scene and test player clearance on your own maps. Run `--vmf` without an editor or connect to Hammer++. On [Hammer++ 8873 x64](docs/terrain-vision.md#5-apply), apply multiple grid edits with one Undo and keep the original brush and side IDs. The editor can stay minimized. [Live scene tools](docs/native-terrain.md#live-scene) read unsaved geometry, resolve selections and pick up to 128 pixels from one view. This fork builds on [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).
 

@@ -58,6 +58,10 @@ When `hammer_status.adapter.liveScene` is true in Auto mode, try this on your ow
 
 See [live scene](native-terrain.md#live-scene) for scope and measurements.
 
+## Work on brushes and entities
+
+Check [the workshop guide](workshop.md) for examples. A native workshop requires `hammer_status.adapter.nativeWorkshop=true`. Inspect, preview and then commit with the same revision. Most generators and metadata tools write a new saved-file copy. Select `viewport_live` to see the current view, including the labeled geometry fallback when minimized.
+
 ## Tool groups
 
 - **3D.** Call `scene_render` with `{"eye":[320,-80,258],"target":[180,96,10],"width":840,"height":480,"seams":true}`. Query pixel (420,240) with `scene_pick` and the latest `renderId`. Use `clipMin` and `clipMax` to cut through walls and `highlightIds` to inspect problem areas. Use `check_brush_overlaps`, `check_model_clipping` with assets, and `terrain_validate` to identify issues. These images show saved geometry. Lighting is directional, cuts are open and model materials are simplified. Check warnings for omitted objects and texture fallbacks.
@@ -79,6 +83,14 @@ See [live scene](native-terrain.md#live-scene) for scope and measurements.
 ```
 
 ## <a id="ru"></a>Быстрый старт
+
+**Для любой карты Source 1.** В [справочнике](workshop.md) есть примеры запросов и режимы каждого инструмента.
+
+- В Hammer++ проверьте `hammer_status`, путь карты и `adapter.nativeWorkshop=true`. Начните с `workshop_inspect(brushId)`. Возьмите индексы вершин и `revision` из ответа. Передайте их в `workshop_apply` сначала с `preview=true`, затем с `preview=false`. Один Ctrl+Z отменяет весь пакет. Изменения остаются в редакторе до сохранения.
+- Перемещение вершин и рёбер сохраняет ID. Разрез и объединение заменяют браши и могут потерять членство в группах и данные граней. Снимите выделение. После Undo и Redo читайте ID заново. При ответе `inspect` остановитесь и проверьте историю.
+- Команда `viewport_live` показывает кадр или строит вид из текущей камеры по живой геометрии. При свёрнутом окне она не разворачивает Hammer++. Поле `actualViewport=false` означает программную визуализацию с приблизительной проекцией.
+- Для многократных проверок используйте `spatial_query` и `spatial_raycast`. Параметр `reuseRevision=true` отключает проверку свежести снимка. Список связей даёт `entity_io`. Удаление и замена связей доступны в копии через `entity_batch_copy`.
+- Браузер ресурсов, выравнивание текстур, префабы, VisGroups, генераторы и PLAYERCLIP доступны через `--vmf`. Для моделей и текстур добавьте `--game-dir` с папкой игры, где лежит gameinfo.txt. Правки на диске создают отдельный VMF, исходник остаётся на месте.
 
 1. [Скачайте ZIP для Windows](https://github.com/prolert/Hammer-MCP/releases) и распакуйте в доступную для записи папку. Для обычной 64-битной Windows берите x64. Устанавливать .NET отдельно не нужно.
 2. Выберите пример JSON или TOML в начале страницы. Замените оба пути своими. Клиент MCP запустит CLI и сохранит сеанс между запросами.

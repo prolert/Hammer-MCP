@@ -6,6 +6,12 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 6
+
+- Added `workshop_inspect` and `workshop_apply` for direct, checked editing of world brush geometry, point origins, properties and appended outputs. One native undo group covers one successful batch. Split and merge replace solids.
+- Added live entity connections, `viewport_live` with camera-based fallback, spatial indexing and batch rays.
+- Added model collision tests, sliced PLAYERCLIP generation, a visual asset browser, texture alignment, prefabs, VisGroups and procedural geometry. See [Workshop](docs/workshop.md) for mode requirements and limitations.
+
 ### Terrain & Vision Preview 5
 
 - Added `scene_live` and `scene_watch` to inspect unsaved geometry and entity data on supported Hammer++ adapters.

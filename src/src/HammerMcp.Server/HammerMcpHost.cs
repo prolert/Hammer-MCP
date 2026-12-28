@@ -41,6 +41,7 @@ public static class HammerMcpHost
                     "One saved Source 1 VMF. No running editor is needed. Ignore autosaves. Start with hammer_status, " +
                     "map_summary and terrain_inspect. Preview with terrain_preview. " +
                     (options.Mode == McpMode.Basic ? "Read-only." :
+                    "Use liveScene=false on spatial tools. Preview workshop and asset changes before creating a copy. " +
                     "Use each new token for the next stroke, validate, then terrain_apply to write a new copy. " +
                     "The original remains the input until the server restarts with a different --vmf.");
             })
@@ -61,6 +62,22 @@ public static class HammerMcpHost
         var scene = new SceneTools(target, gameData, options.AllowsShell ? terrain : null);
         mcp.WithTools(scene).WithTools(new SceneReviewTools(target, gameData, scene))
             .WithTools(new PlayerRouteTools(target));
+        var live = options.AllowsShell && target.SavedVmf == null ? terrain : null;
+        mcp.WithTools(new SpatialTools(target, live));
+        void RegisterWorkshop<T>(T instance) where T : class
+        {
+            if (options.AllowsShell) mcp.WithTools(instance);
+            else mcp.WithTools(typeof(T).GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .Where(m => m.GetCustomAttribute<McpServerToolAttribute>() is { ReadOnly: true })
+                .Select(m => McpServerTool.Create(m, instance)));
+        }
+        RegisterWorkshop(new MaterialWorkshopTools(target, gameData));
+        RegisterWorkshop(new ModelCollisionTools(target, gameData, live));
+        RegisterWorkshop(new BrushGeometryTools(target));
+        RegisterWorkshop(new PrefabTools(target));
+        RegisterWorkshop(new EntityIoTools(target, live));
+        if (options.AllowsShell) mcp.WithTools(new ProceduralTools(target));
+        if (live != null && options.AllowsLiveEdits) mcp.WithTools(new NativeWorkshopTools(terrain));
         var placement = new PlacementTools(target, gameData);
         if (options.AllowsShell)
             mcp.WithTools(placement);
@@ -102,7 +119,7 @@ public static class HammerMcpHost
             .WithTools<LiveTools>()
             .WithTools<MapTools>();
         if (options.Mode != McpMode.Advanced)
-            mcp.WithTools<ViewportTools>();
+            mcp.WithTools<ViewportTools>().WithTools(new ViewportLiveTools(target, scene));
         if (options.AllowsLiveEdits)
             mcp.WithTools<EntityTools>().WithTools<MenuTools>().WithTools<RunCompileTools>();
         if (options.AllowsShell)

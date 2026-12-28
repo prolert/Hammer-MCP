@@ -136,6 +136,25 @@ public static class SceneAssets
         }
     }
 
+    /// <summary>Decode a standalone VTF for asset browsing, without requiring a matching VMT.</summary>
+    public static SceneTexture TextureFile(string texture, AssetResolver? assets, int maxSize = 64)
+    {
+        if (maxSize is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(maxSize));
+        try
+        {
+            if (assets is null) throw new InvalidDataException("Texture assets are unavailable.");
+            var name = texture.Replace('\\', '/');
+            if (name.StartsWith("materials/", StringComparison.OrdinalIgnoreCase)) name = name[10..];
+            if (name.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            if (!Safe(name)) throw new InvalidDataException("Invalid texture path.");
+            return Decode(Read(assets, "materials/" + name + ".vtf"), maxSize);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+        {
+            return new(1, 1, [0x9b518cu], true, e.Message);
+        }
+    }
+
     private static bool Safe(string path) => path.Length is > 0 and < 512 && !path.Contains(':') && !path.StartsWith('/') &&
         !path.Any(char.IsControl) && !path.Split('/').Any(s => s is "" or "." or "..");
     private static byte[] Read(AssetResolver assets, string path)

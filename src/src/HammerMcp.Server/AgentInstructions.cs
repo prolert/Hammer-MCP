@@ -26,6 +26,18 @@ internal static class AgentInstructions
           or terrain_continuous_smooth for multi-vertex edits. Keep the latest token.
         - Check processId, family, openMap, savedMapVersion, shellChannel and liveEdits. If multiple editors are open,
           explicitly target one PID. Saved reads are cached. Use get_entities for batches of up to 1000 IDs.
+        - Use viewport_live for one view without restoring Hammer. Check actualViewport before describing pixels.
+          For multiple world rays use spatial_raycast in a single request. Use spatial_query for geometry nearby.
+          Only reuseRevision on a spatial snapshot when stale data is acceptable. Refresh before edits.
+        - When hammer_status.adapter.nativeWorkshop is true, use workshop_inspect on ordinary world brushes.
+          Preview workshop_apply with its revision and an edit, then preview=false for one native Undo.
+          For plain brush translation pass brushIds and translate in edit. UV axes stay in world space.
+          Split and merge replace solids and lose editor metadata. Clear selection first. Re-read IDs after Undo/Redo.
+          On mode=inspect stop and inspect the map and history. Use terrain tools for displacement solids.
+          Use entity_io(liveScene=true) to verify appended connections. For removals use entity_batch_copy.
+        - Use saved-file previews for texture_align, material_replace, prefab, VisGroup, procedural and clip work.
+          A copy has no unsaved changes. Check expectedHash before writing. model_collision uses model physics or
+          explicit mesh geometry. autoclip_generate produces conservative PLAYERCLIP prisms, not gameplay proof.
         - When hammer_status.adapter.liveScene is true, use scene_live with center/radius, IDs, material or className
           for unsaved scene data and scene_watch for changes. For a fast background view call scene_render
           with liveScene=true, models=false, textures=false. Omit eye and target to read the current camera.

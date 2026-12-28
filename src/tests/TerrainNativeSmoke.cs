@@ -58,6 +58,17 @@ try
         XYZ(Vertex(before, 52, 4, 4)["position"]).SequenceEqual([544f, 96f, 0f]),
         "The displacement IDs or coordinates do not match samples/terrain-lab.vmf.");
 
+    var rayBatch = new { origins = new[] { new[] { 96, 96, 96 } },
+        directions = new[] { new[] { 0, 0, -1 }, new[] { 1, 0, 0 } }, liveScene = true };
+    var spatial = await Call("spatial_raycast", rayBatch);
+    var repeated = await Call("spatial_raycast", rayBatch);
+    string retained = (string)spatial["revision"]!;
+    Require((int?)spatial["rays"] == 2 && retained == (string?)repeated["revision"],
+        "Unchanged terrain must reuse its spatial index after a fresh editor check.");
+    var cached = await Call("spatial_query", new { mode = "radius", center = new[] { 96, 96, 0 },
+        radius = 16, liveScene = true, reuseRevision = true, revision = retained });
+    Require((bool?)cached["snapshotOnly"] == true && (string?)cached["freshness"] == "not-checked",
+        "Snapshot-only access must be explicit.");
     var sceneBefore = await SceneSnapshot();
     string sceneRevision = (string)sceneBefore["revision"]!;
     var idle = await WatchScene(sceneRevision, changed: false);
@@ -143,6 +154,43 @@ try
     var finalRight = await RenderTile(52);
     Require(Math.Abs(finalLeft.Height) < .02f && Math.Abs(finalRight.Height) < .02f,
         "The final live scene does not match the original flat lab.");
+    // Mix a non-terrain world brush and a point entity. Verify the whole
+    // change, including the output graph, through separate reads and history.
+    var oldMesh = await Call("workshop_inspect", new { brushId = 10 });
+    string rev = (string)oldMesh["revision"]!;
+    var batch = new
+    {
+        brushIds = new[] { 10 }, translate = new[] { 0, 0, -4 },
+        entities = new[] { new { id = 100, set = new { targetname = "lab_test" }, origin = new[] { 92, 96, 288 },
+            addOutputs = new[] { new { output = "OnUser1", target = "!self", input = "TurnOff", parameter = "", delay = 1.25, timesToFire = -1 } } } }
+    };
+    var plan = await Call("workshop_apply", new { revision = rev, edit = batch });
+    Require((string?)plan["mode"] == "preview" && (int?)plan["undoSteps"] == 0, "Expected non-mutating workshop preview.");
+    var applied = await Call("workshop_apply", new { revision = rev, edit = batch, preview = false });
+    Require((string?)applied["mode"] == "native" && (int?)applied["undoSteps"] == 1, applied.ToJsonString());
+    var staleWorkshop = await Call("workshop_apply", new { revision = rev, edit = batch, preview = false });
+    Require((string?)staleWorkshop["mode"] == "refused", "An obsolete workshop revision was accepted.");
+    await CheckWorkshop(true);
+    foreach (var command in new[] { "undo", "redo", "undo" })
+    {
+        Require((bool?)(await Call(command, new { }))["ok"] == true, command + " was refused.");
+        await CheckWorkshop(command == "redo");
+    }
+    Require(SameGrids(before, await Snapshot()), "A brush edit disturbed terrain.");
+
+    async Task CheckWorkshop(bool changed)
+    {
+        var mesh = await Call("workshop_inspect", new { brushId = 10 });
+        var graph = await Call("entity_io", new { entityId = 100, liveScene = true });
+        var scene = await Call("scene_live", new { entityIds = new[] { 100 } });
+        var point = scene["entities"]![0]!;
+        Require(JsonNode.DeepEquals(mesh["mesh"], oldMesh["mesh"]) != changed &&
+            (int?)graph["result"]?["total"] == (changed ? 1 : 0) &&
+            (changed ? (string?)point["targetName"] == "lab_test" : string.IsNullOrEmpty((string?)point["targetName"])) &&
+            (float?)point["origin"]?[0] == (changed ? 92 : 96),
+            "One history command did not restore brush, properties, position and output together.");
+    }
+
     var profile = await Call("terrain_profile", new { });
     Require(profile["operations"]?["VMF export"] == null &&
         (int?)profile["operations"]?["Native transaction"]?["calls"] == 1,
@@ -155,7 +203,7 @@ try
     byte[] finalSample = await File.ReadAllBytesAsync(sample);
     Require(sourceBytes.AsSpan().SequenceEqual(finalCopy) && sourceBytes.AsSpan().SequenceEqual(finalSample),
         "A source or fixture file changed on disk.");
-    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, live scene/depth/picking/watch, obsolete pixel rejection, one Undo, Redo, Undo and zero VMF exports. No map saved.");
+    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, live scene/depth/picking/watch, obsolete pixel rejection, spatial cache, mixed workshop batch, one Undo, Redo, Undo and zero VMF exports. No map saved.");
 }
 finally
 {
@@ -215,7 +263,7 @@ async Task<JsonNode> CheckedStatus()
     Require((bool?)status["running"] == true && (int?)status["processId"] == pid && (string?)status["family"] == "hammerplusplus" &&
         (bool?)status["shellChannel"] == true && (bool?)status["liveEdits"] == true && status["savedMapVersion"] != null &&
         SamePath((string?)status["openMap"], copy) && (bool?)status["adapter"]?["nativeTerrain"] == true &&
-        (bool?)status["adapter"]?["liveScene"] == true &&
+        (bool?)status["adapter"]?["liveScene"] == true && (bool?)status["adapter"]?["nativeWorkshop"] == true &&
         (bool?)status["agentPaused"] != true, "Wrong editor, document, adapter or mode. No test edit is permitted.");
     return status;
 }

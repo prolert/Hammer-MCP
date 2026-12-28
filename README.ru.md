@@ -4,7 +4,9 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Terrain & Vision для Source 1** · [Скачать сборку Windows](https://github.com/prolert/Hammer-MCP/releases) · [Быстрый старт на русском](docs/mappers.md#ru) · [Учебная VMF](samples/terrain-lab.vmf)
+**Terrain & Vision для Source 1** · [Скачать сборку Windows](https://github.com/prolert/Hammer-MCP/releases) · [Быстрый старт на русском](docs/mappers.md#ru) · [Учебная VMF](samples/terrain-lab.vmf) · [Справочник инструментов](docs/workshop.md)
+
+**Мастерская карт** добавляет правку вершин и рёбер, создание и разрез брашей, связи сущностей, пакетную трассировку лучей, PLAYERCLIP по моделям, текстуры, генерацию фигур, префабы и VisGroups. Режимы работы с открытой картой и с отдельной копией описаны в [инструкции](docs/mappers.md#ru).
 
 Редактируйте рельеф, осматривайте сцену в 3D и проверяйте маршрут игрока на своих картах. Запустите CLI с `--vmf` без редактора или подключите Hammer++. В [Hammer++ 8873 x64](docs/terrain-vision.md#5-apply) можно править несколько сеток с одним Ctrl+Z и сохранением ID, даже когда окно свёрнуто. [Инструменты сцены](docs/mappers.md#ru) учитывают несохранённые изменения, определяют ID выделения и проверяют до 128 пикселей одного кадра. Этот форк основан на [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).
 

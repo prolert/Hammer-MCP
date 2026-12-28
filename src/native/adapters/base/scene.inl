@@ -86,9 +86,27 @@ void Properties(std::string& row, const uint8_t* body) {
     std::memcpy(row.data() + countAt, &count, sizeof count);
 }
 
+// Source stores outputs as an ordered vector, separate from ordinary keys.
+// Duplicate output names are valid. Capture the individual fields so commas
+// in parameters and empty targets round-trip without delimiter heuristics.
+void Outputs(std::string& row, Address entity) {
+    auto vector = entity + 0x210;
+    int count = Get<int>(vector + 16);
+    Require(count >= 0 && count <= 4096 && count <= Get<int>(vector + 8), "Invalid entity output count.");
+    Int(row, count);
+    auto nodes = Get<Address>(vector);
+    for (int i = 0; i < count; ++i) {
+        std::array<uint8_t, 0x518> connection;
+        ReadBlock(Get<Address>(nodes + sizeof(Address) * i), connection.data(), connection.size());
+        for (auto off : {0x108, 0x208, 0x310, 0x410}) Text(row, connection.data() + off, 256);
+        Floats(row, connection.data() + 0x510, 1);
+        Int(row, Field<int>(connection.data(), 0x514));
+    }
+}
+
 struct Item { Address object, parent; int owner; bool hidden; int depth; };
 
-Frame Capture(const Document& active, int onlyBrush = 0) {
+Frame Capture(const Document& active, int onlyBrush = 0, bool outputs = false, std::map<Key, Address>* editable = nullptr) {
     Frame frame;
     frame.doc = active;
     const auto base = active.base;
@@ -119,7 +137,9 @@ Frame Capture(const Document& active, int onlyBrush = 0) {
             Require(unique, "Duplicate scene object ID.");
             auto& row = it->second;
             row.reserve(solid ? 1152 : 256);
-            Int(row, solid ? 1 : 2);
+            if (editable && parent == active.world && !invisible)
+                editable->emplace(Key{solid ? 1 : 2, id}, obj);
+            Int(row, solid ? 1 : outputs ? 3 : 2);
             Int(row, id);
             Int(row, invisible);
             if (solid) {
@@ -138,6 +158,7 @@ Frame Capture(const Document& active, int onlyBrush = 0) {
                 Floats(row, src + 0x50, 3);
                 Text(row, src + 0x1c8, 64);
                 Properties(row, src);
+                if (outputs) Outputs(row, obj);
             }
             frame.bytes += row.size();
             Require(frame.bytes <= limit, "Live scene exceeds the transport limit.");
@@ -167,8 +188,8 @@ std::string Faces(const Document& doc, const std::string& id, int brush) {
     return response + "\"}";
 }
 
-std::string Reply(const Document& doc, const std::string& revision) {
-    auto frame = scene::Capture(doc);
+std::string Reply(const Document& doc, const std::string& revision, bool outputs) {
+    auto frame = scene::Capture(doc, 0, outputs);
     bool delta = last.doc == doc && !revision.empty() && revision == last.revision;
     int changed = 0;
     std::string data, removed;

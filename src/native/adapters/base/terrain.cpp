@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
+#include <cstdio>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -439,6 +441,7 @@ void Hex(std::string& result, const void* input, size_t length) {
 void Number(std::string& result, int n) { Hex(result, &n, sizeof n); }
 
 #include "scene.inl"
+#include "workshop.inl"
 
 std::string Reply(HWND frame, const std::string& id, Snapshot&& now, bool delta, Clock::time_point started,
                   const std::string& sceneFields) {
@@ -496,12 +499,21 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
         const auto start = Clock::now();
         Tick(frame, request.boostSeconds == 0);
         Require(request.boostSeconds >= -1 && request.boostSeconds <= 30 &&
-            (!request.edit || request.boostSeconds == -1), "Use boostSeconds 0..30 on a native read.");
+            (!(request.edit || request.changeScene) || request.boostSeconds == -1), "Use boostSeconds 0..30 on a native read.");
         auto active = Active(frame, request.document);
         if (request.scene && request.brushId != 0)
             return scene::Faces(active, escapedId, request.brushId);
         bool delta = active == previous.document && !request.revision.empty() && request.revision == previous.revision;
         auto now = Capture(active);
+        if (request.changeScene) {
+            Require(delta && previous.faces == now.faces, "Stale grid revision. Refresh scene_live.");
+            auto plan = workshop::Decode(active, request);
+            Require(Active(frame, request.document) == active, "The active document changed.");
+            Require(workshop::TryApply(active, plan, started), "Hammer rejected the scene edit. Inspect history.");
+            auto after = Capture(Active(frame, request.document));
+            Require(after.faces == now.faces, "Unexpected terrain change. Inspect history.");
+            now = std::move(after);
+        }
         if (request.edit) {
             Require(delta && previous.faces == now.faces, "Stale native terrain revision. Run terrain_sync.");
             Require(!GetCapture(), "Finish the active mouse operation before painting.");
@@ -518,7 +530,7 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
             boostUntil = GetTickCount64() + 1000ULL * request.boostSeconds;
             if (begin) SendMessageW(frame, WM_ACTIVATEAPP, TRUE, 0);
         }
-        auto fields = request.scene ? scene::Reply(active, request.sceneRevision) : std::string{};
+        auto fields = request.scene ? scene::Reply(active, request.sceneRevision, request.outputs) : std::string{};
         return Reply(frame, escapedId, std::move(now), delta, start, fields);
     } catch (const std::exception& e) {
         return "{\"type\":\"" + std::string(started ? "inspect" : "refused") + "\",\"id\":\"" +

@@ -12,6 +12,7 @@ struct Request {
     bool scene = false;
     std::string sceneRevision;
     int brushId = 0;
+    bool outputs = false, changeScene = false;
 };
 // Called by the adapter on its existing UI timer, pause, disconnect and uninstall.
 void Tick(HWND frame, bool stop = false);

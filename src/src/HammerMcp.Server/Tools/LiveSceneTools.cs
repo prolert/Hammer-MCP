@@ -17,7 +17,7 @@ internal sealed record WorldRead(string Path, int? SavedVersion, NativeTerrain G
 public sealed partial class TerrainTools
 {
     private (Binding Bound, WorldRead Read)? _world;
-    private (string Revision, bool Hidden, MapPicking Picker)? _livePicking;
+    private (LiveScene Scene, NativeTerrain Grids, bool Hidden, MapPicking Picker)? _livePicking;
 
     internal WorldRead ReadWorld(string? path = null)
     {
@@ -33,25 +33,31 @@ public sealed partial class TerrainTools
                 var before = _world?.Bound == bound ? _world.Value.Read : null;
                 var prevGrid = _preview?.Bound == bound ? _preview.Value.Frame : before?.Grids;
                 var reply = adapter.SceneAsync(bound.Window, prevGrid?.Revision, before?.Scene.Revision).GetAwaiter().GetResult();
-                var grids = DecodeFrame(reply, prevGrid, start, false);
-                var data = (string?)reply["sceneData"] ?? throw new InvalidDataException("Missing native scene data.");
-                int changed = (int?)reply["sceneChanged"] ?? -1;
-                bool delta = (bool?)reply["sceneDelta"] == true;
-                var scene = LiveScene.Decode(before?.Scene, (string?)reply["sceneRevision"] ?? "", delta,
-                    (int?)reply["brushCount"] ?? -1, (int?)reply["entityCount"] ?? -1, changed,
-                    (string?)reply["sceneRemoved"] ?? "", data);
-                if (Bind().Bound != bound || !adapter.CanUseScene) throw new InvalidOperationException("The selected editor or tab changed.");
-                var current = new WorldRead(bound.Path, bound.Version, grids, scene, delta && _lastRead!.Delta,
-                    changed, data.Length + _lastRead!.Bytes, _lastRead.UiMs, Elapsed(start), _lastRead.Minimized);
-                // Never overwrite a terrain draft when rendering, picking or monitoring.
-                _world = (bound, current);
-                _preview = (bound, grids);
-                return current;
+                return DecodeWorld(bound, before, prevGrid, reply, start);
             }
             catch (Exception ex) when (ex is TimeoutException or JsonException or OperationCanceledException or FormatException)
             { throw new InvalidOperationException("Could not read the active Hammer++ scene.", ex); }
             finally { _metrics.Record("Live scene", start); }
         }
+    }
+
+    private WorldRead DecodeWorld(Binding bound, WorldRead? before, NativeTerrain? prevGrid,
+        System.Text.Json.Nodes.JsonObject reply, long start)
+    {
+        var grids = DecodeFrame(reply, prevGrid, start, false);
+        var data = (string?)reply["sceneData"] ?? throw new InvalidDataException("Missing native scene data.");
+        int changed = (int?)reply["sceneChanged"] ?? -1;
+        bool delta = (bool?)reply["sceneDelta"] == true;
+        var scene = LiveScene.Decode(before?.Scene, (string?)reply["sceneRevision"] ?? "", delta,
+            (int?)reply["brushCount"] ?? -1, (int?)reply["entityCount"] ?? -1, changed,
+            (string?)reply["sceneRemoved"] ?? "", data);
+        if (Bind().Bound != bound || target.Adapter?.CanUseScene != true) throw new InvalidOperationException("The selected editor or tab changed.");
+        var current = new WorldRead(bound.Path, bound.Version, grids, scene, delta && _lastRead!.Delta,
+            changed, data.Length + _lastRead!.Bytes, _lastRead.UiMs, Elapsed(start), _lastRead.Minimized);
+        // Never overwrite a terrain draft when rendering, picking or monitoring.
+        _world = (bound, current);
+        _preview = (bound, grids);
+        return current;
     }
 
     internal VmfBrushFace[] ReadBrushFaces(int brushId)
@@ -84,10 +90,10 @@ public sealed partial class TerrainTools
     {
         lock (Gate)
         {
-            if (_livePicking is { } p && p.Revision == frame.Revision && p.Hidden == includeHidden)
+            if (_livePicking is { } p && ReferenceEquals(p.Scene, frame.Scene) && ReferenceEquals(p.Grids.Faces, frame.Grids.Faces) && p.Hidden == includeHidden)
                 return p.Picker;
             var picker = MapPicking.FromLive(frame.Scene, frame.Grids, includeHidden);
-            _livePicking = (frame.Revision, includeHidden, picker);
+            _livePicking = (frame.Scene, frame.Grids, includeHidden, picker);
             return picker;
         }
     }
@@ -101,7 +107,7 @@ public sealed class LiveSceneTools(TerrainTools terrain)
     private readonly object _watchGate = new();
 
     [McpServerTool(Name = "scene_live", ReadOnly = true, Destructive = false)]
-    [Description("Inspect current unsaved Hammer++ brush, entity and displacement data without VMF export or restoring a minimized window. Requires hammer_status.adapter.liveScene. Returns a revision for scene_watch. Filter with brushIds, entityIds, className or material. Supply center=[x,y,z] and radius to search around a pick by live brush bounds (displacement sheets) and entity origins. Optional keys selects entity properties, e.g. model, angles, body. Does not read the separate connections block or change a terrain draft. Use scene_render(liveScene=true) to see current geometry.")]
+    [Description("Inspect current unsaved Hammer++ brush, entity and displacement data without VMF export or restoring a minimized window. Requires hammer_status.adapter.liveScene. Returns a revision for scene_watch. Filter with brushIds, entityIds, className or material. Supply center=[x,y,z] and radius to search around a pick through a cached BVH of live brush bounds (displacement sheets) and entity origins. Optional keys selects entity properties, e.g. model, angles, body. Use entity_io for outputs. Does not change a terrain draft. Use scene_render(liveScene=true) to see current geometry.")]
     public object Inspect(int[]? brushIds = null, int[]? entityIds = null, string? className = null, string? material = null,
         string[]? keys = null, bool includeHidden = false, int offset = 0, int limit = 30, float[]? center = null, float radius = 512)
     {
@@ -118,32 +124,18 @@ public sealed class LiveSceneTools(TerrainTools terrain)
             var k = keys?.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var view = terrain.ReadWorld();
             var map = view.Scene;
-            bool Nearby(VmfBrush brush)
-            {
-                if (center == null) return true;
-                var min = new Vector3(float.PositiveInfinity);
-                var max = new Vector3(float.NegativeInfinity);
-                bool sheet = brush.Faces.Any(f => f.HasDisplacement);
-                foreach (var face in brush.Faces)
-                {
-                    if (sheet && !face.HasDisplacement) continue;
-                    var points = map.Polygons[face.Id];
-                    if (sheet)
-                    {
-                        if (!view.Grids.Faces.TryGetValue(face.Id, out var grid) || grid.BrushId != brush.Id)
-                            throw new InvalidDataException("A displacement has no matching scene grid.");
-                        if (!includeHidden && !view.Grids.Visible(face.Id)) continue;
-                        points = grid.Points;
-                    }
-                    foreach (var v in points) { min = Vector3.Min(v, min); max = Vector3.Max(v, max); }
-                }
-                return min.X <= max.X && Vector3.DistanceSquared(point, Vector3.Clamp(point, min, max)) <= radius * radius;
-            }
+            var spatial = center == null ? null : terrain.LiveSpatial(view, includeHidden);
+            var nearby = spatial?.Index.QueryRadius(point, radius);
+            var nearbyBrushes = nearby?.Matches.Where(m => m.Object.Kind == SpatialKind.Brush).Select(m => m.Object.Id).ToHashSet();
+            var nearbyEntities = spatial?.Index.EntityOrigins(point, radius);
+            var brushSource = nearbyBrushes == null ? map.Brushes.Values : nearbyBrushes.Select(id => map.Brushes[id]);
+            var entitySource = nearbyEntities == null ? map.Entities.Values : nearbyEntities.Select(id => map.Entities[id]);
             bool Match(string name) => className == null || name.Equals(className, StringComparison.OrdinalIgnoreCase);
-            var brushes = map.Brushes.Values.Where(x => (includeHidden || !x.Hidden) &&
+            var brushes = brushSource.Where(x => (includeHidden || !x.Hidden) &&
                 (b?.Contains(x.Id) ?? e == null) && Match(x.ClassName) && (material == null ||
-                    x.Faces.Any(f => f.Material.Contains(material, StringComparison.OrdinalIgnoreCase))) && Nearby(x)).OrderBy(x => x.Id).ToArray();
-            var entities = map.Entities.Values.Where(x => (includeHidden || !x.Hidden) && Match(x.ClassName) &&
+                    x.Faces.Any(f => f.Material.Contains(material, StringComparison.OrdinalIgnoreCase))) &&
+                (nearbyBrushes == null || nearbyBrushes.Contains(x.Id))).OrderBy(x => x.Id).ToArray();
+            var entities = entitySource.Where(x => (includeHidden || !x.Hidden) && Match(x.ClassName) &&
                 (e?.Contains(x.Id) ?? (b == null && material == null)) &&
                 (center == null || x.Origin is { } pos && Vector3.DistanceSquared(point, pos) <= radius * radius))
                 .OrderBy(x => x.Id).ToArray();
@@ -151,6 +143,7 @@ public sealed class LiveSceneTools(TerrainTools terrain)
             return new
             {
                 ok = true, view.Path, view.SavedVersion, view.Revision, view.Minimized, source = "native scene",
+                spatialRevision = spatial?.Revision, spatialCandidates = nearby?.CandidateTests,
                 counts = new { brushes = map.Brushes.Count, entities = map.Entities.Count, displacements = view.Grids.Faces.Count },
                 transfer = new { view.Delta, view.ChangedRecords, view.PayloadBytes, view.UiMs, view.ElapsedMs },
                 matchedBrushes = brushes.Length, matchedEntities = entities.Length,

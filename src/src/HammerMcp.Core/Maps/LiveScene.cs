@@ -26,7 +26,7 @@ public sealed class LiveScene
 
     public int[] ChangedEntities(LiveScene before) => Changed(before.Entities, Entities, (a, b) =>
         a.ClassName == b.ClassName && a.Hidden == b.Hidden && a.HasBrushes == b.HasBrushes &&
-        a.Origin == b.Origin && a.KeyValues.Count == b.KeyValues.Count &&
+        a.Origin == b.Origin && a.Connections.SequenceEqual(b.Connections) && a.KeyValues.Count == b.KeyValues.Count &&
         a.KeyValues.All(k => b.KeyValues.TryGetValue(k.Key, out string? value) && value == k.Value));
 
     private static int[] Changed<T>(IReadOnlyDictionary<int, T> a, IReadOnlyDictionary<int, T> b,
@@ -76,6 +76,8 @@ public sealed class LiveScene
             for (int record = 0; record < changed; ++record)
             {
                 int kind = r.Int(), id = r.Id();
+                bool withOutputs = kind == 3;
+                if (withOutputs) kind = 2;
                 if (!seen.Add((kind, id))) throw Invalid();
                 if (kind == 1)
                 {
@@ -115,7 +117,12 @@ public sealed class LiveScene
                     var keys = new Dictionary<string, string>(n, StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < n; ++i)
                         if (!keys.TryAdd(r.Text(4096, false), r.Text(65536, true))) throw Invalid();
-                    entities[id] = new(id, className, origin, keys.GetValueOrDefault("targetname"), hidden, hasBrushes, keys);
+                    var outputs = new VmfConnection[withOutputs ? r.Count(0, 4096) : 0];
+                    for (int j = 0; j < outputs.Length; ++j)
+                        outputs[j] = new(r.Text(1024, true), r.Text(1024, true), r.Text(1024, true),
+                            r.Text(1024, true), r.Float(), r.Int());
+                    entities[id] = new(id, className, origin, keys.GetValueOrDefault("targetname"), hidden, hasBrushes, keys)
+                        { Connections = outputs };
                 }
                 else throw Invalid();
             }
