@@ -55,6 +55,8 @@ public sealed class MenuTools(HammerTarget target, ActivityLog log, HammerMcpSer
             if (target.Control.Paused)
                 return new MenuResult(false, AgentControl.PausedReason);
             var ok = MenuChannel.Post(process.MainWindow, id);
+            if (ok && name is ("undo" or "redo" or "save") && process.OpenMapPath is { } path)
+                MapActivity.Record(path, () => new(name, "posted"));
             log.Write($"menu: {name} ({id}) -> {(ok ? "posted" : "failed")}");
             return new MenuResult(ok, ok ? $"{name} posted to '{process.MainTitle}'" : "PostMessage failed");
         }

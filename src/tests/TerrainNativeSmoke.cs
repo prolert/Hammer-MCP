@@ -43,11 +43,27 @@ try
     await Rpc("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "native-terrain-smoke", version = "1" } });
     await server.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
     JsonNode initialStatus = await CheckedStatus();
+    await RequirePreview7Tools();
     bool initiallyMinimized = (bool?)initialStatus["minimized"] == true;
     var summary = await Call("map_summary", new { });
     Require(SamePath((string?)summary["path"], copy) && (int?)summary["summary"]?["brushes"] == 8 &&
         (int?)summary["summary"]?["entities"] == 3, "The saved document is not the expected two-tile lab.");
 
+    // Explicit opt-in because different branches can use a different shader DLL/driver.
+    if (Environment.GetEnvironmentVariable("HAMMER_MCP_TEST_EDITOR_FRAME") == "1")
+    {
+        var response = await Rpc("tools/call", new { name = "viewport_live", arguments = new { source = "editor", maxSize = 800 } });
+        var content = response["content"]!.AsArray();
+        var meta = JsonNode.Parse((string)content[0]!["text"]!)!;
+        Require((string?)meta["source"] == "editor_d3d9" && (bool?)meta["actualViewport"] == true &&
+            content.Any(p => (string?)p!["type"] == "image"), "Expected a real GPU frame. " + meta);
+        var frame = JsonNode.Parse((string)content[1]!["text"]!)!;
+        string projectionId = (string)frame["projectionId"]!;
+        var pick = await Call("hammer_pick", new { projectionId, liveScene = true, screenX = .5, screenY = .5 });
+        Require((string?)pick["ray"]?["projectionId"] == projectionId && (int?)pick["hit"]?["sideId"] is 45 or 52,
+            "The original lab camera must hit a live displacement. " + pick);
+        Console.WriteLine("PASS editor GPU frame and projection-bound live pick");
+    }
     var before = await Snapshot();
     Require((int?)before["total"] == 2 && before["faces"]!.AsArray().All(f =>
         (int?)f!["power"] == 3 && (bool?)f["nativeEditable"] == true && f["vertices"]!.AsArray().Count == 81 &&
@@ -202,6 +218,147 @@ try
         throw new InvalidOperationException($"One history step did not restore the expected workshop state (changed={changed}). {last}");
     }
 
+    await CheckPreview7();
+
+    async Task CheckPreview7()
+    {
+        // All new scenarios start from the restored sample. Local journal history is
+        // retained; the one uniquely named workset created by this run is removed.
+        var baseline = await LabState();
+        var materialBefore = baseline["state"]!["faces"]!.AsArray().Single(f => (int?)f!["sideId"] == 11)!;
+        Require((string?)materialBefore["material"] == "dev/dev_measuregeneric01", "Unexpected original lab material.");
+        string worksetName = "native-smoke-" + Guid.NewGuid().ToString("N");
+        bool worksetCreated = false, committed = false;
+        string? worksetEtag = null;
+        try
+        {
+            var actionsBefore = await Call("map_actions", new { sideId = 11, operation = "material_live", status = "verified", limit = 100 });
+            Require((bool?)actionsBefore["ok"] == true && (bool?)actionsBefore["enabled"] == true && actionsBefore["lastWriteError"] == null,
+                "Preview7 smoke requires an enabled, writable local action journal.");
+            long sequenceBefore = LatestSequence(actionsBefore);
+            var savedSet = await Call("map_workset", new { action = "set", name = worksetName,
+                objectKeys = new[] { "solid:10", "side:11", "entity:100" }, note = "Disposable native smoke baseline",
+                liveScene = true, persist = true, expectedRevision = (string)baseline["revision"]! });
+            Require((bool?)savedSet["ok"] == true && (bool?)savedSet["metadataOnly"] == true, savedSet.ToJsonString());
+            worksetCreated = true;
+            worksetEtag = (string)savedSet["saved"]!["etag"]!;
+            await CheckWorkset(0);
+            var note = await Call("map_workset", new { action = "set", name = worksetName, note = "Disposable updated smoke note",
+                persist = true, expectedEtag = worksetEtag });
+            Require((bool?)note["ok"] == true && (string?)note["saved"]?["etag"] != worksetEtag, "Workset note did not rotate its Etag.");
+            string obsoleteEtag = worksetEtag;
+            worksetEtag = (string)note["saved"]!["etag"]!;
+            Require((bool?)(await Call("map_workset", new { action = "set", name = worksetName, note = "must not persist",
+                persist = true, expectedEtag = obsoleteEtag }))["ok"] == false, "A stale workset Etag was accepted.");
+            Require((bool?)(await Call("map_workset", new { action = "set", name = worksetName, note = "must not persist",
+                expectedEtag = worksetEtag }))["ok"] == false, "Workset write omitted persist=true.");
+
+            string revision = (string)baseline["revision"]!;
+            var preview = await Call("material_live", new { action = "replace", sideIds = new[] { 11 }, revision, materialId = "tools/toolsnodraw" });
+            Require((bool?)preview["ok"] == true && (string?)preview["mode"] == "preview" &&
+                (int?)preview["native"]?["undoSteps"] == 0, "Material replacement preview was not read-only.");
+            Require(SameLab(baseline, await LabState()), "Material preview or workset metadata changed the scene.");
+            Require(LatestSequence(await Call("map_actions", new { sideId = 11, operation = "material_live", status = "verified", limit = 100 })) == sequenceBefore,
+                "Preview was recorded as a verified material edit.");
+            Require((bool?)(await Call("material_live", new { action = "replace", sideIds = new[] { 45 }, revision,
+                materialId = "tools/toolsnodraw", preview = false }))["ok"] == false, "A displacement face accepted native material edits.");
+            Require(SameLab(baseline, await LabState()), "Rejected displacement material request changed the scene.");
+            var appliedMaterial = await Call("material_live", new { action = "replace", sideIds = new[] { 11 }, revision,
+                materialId = "tools/toolsnodraw", preview = false });
+            committed = IsNative(appliedMaterial, "native");
+            Require(committed && (int?)appliedMaterial["changedFaces"] == 1, "Material replacement was not one native Undo group. " + appliedMaterial);
+            Require((bool?)(await Call("material_live", new { action = "replace", sideIds = new[] { 11 }, revision,
+                materialId = "dev/dev_measuregeneric01", preview = false }))["ok"] == false, "A stale material revision was accepted.");
+            var changedMaterial = await Call("material_live", new { sideIds = new[] { 11 } });
+            Require((string?)changedMaterial["faces"]?[0]?["material"] == "tools/toolsnodraw", "Live material read did not see the unsaved replacement.");
+            await CheckWorkset(2);
+            var actionsAfter = await Call("map_actions", new { sideId = 11, operation = "material_live", status = "verified", limit = 100 });
+            Require(actionsAfter["lastWriteError"] == null && actionsAfter["entries"]!.AsArray().Any(e =>
+                (long?)e!["sequence"] > sequenceBefore && (string?)e["status"] == "verified" &&
+                e["objects"]!.AsArray().Any(o => (string?)o!["kind"] == "side" && (int?)o["id"] == 11)),
+                "Verified material action did not retain the changed side ID.");
+        }
+        finally
+        {
+            try
+            {
+                if (committed) { await UndoLab(baseline); committed = false; await CheckWorkset(0); }
+            }
+            finally
+            {
+                if (worksetCreated)
+                {
+                    // This is the unique metadata set created above, never another user's saved set.
+                    var current = await Call("map_workset", new { action = "get", name = worksetName });
+                    Require((bool?)current["ok"] == true, "Could not re-read this smoke run's workset before cleanup.");
+                    worksetEtag = (string)current["saved"]!["etag"]!;
+                    var removed = await Call("map_workset", new { action = "remove", name = worksetName, persist = true, expectedEtag = worksetEtag });
+                    Require((bool?)removed["ok"] == true && (bool?)removed["removed"] == true, "Could not remove this smoke run's workset.");
+                }
+            }
+        }
+        Require(SameLab(baseline, await LabState()), "Material/workset scenario did not leave the original live scene.");
+
+        try
+        {
+            string revision = (string)(await LabState())["revision"]!;
+            var preview = await Call("material_live", new { action = "align", sideIds = new[] { 11 }, revision,
+                rotateDegrees = 90, scaleU = .5, shiftU = 9, shiftV = -7 });
+            Require((bool?)preview["ok"] == true && (string?)preview["mode"] == "preview" && SameLab(baseline, await LabState()),
+                "UV alignment preview changed the scene.");
+            var alignedMaterial = await Call("material_live", new { action = "align", sideIds = new[] { 11 }, revision,
+                rotateDegrees = 90, scaleU = .5, shiftU = 9, shiftV = -7, preview = false });
+            committed = IsNative(alignedMaterial, "native");
+            Require(committed, "UV alignment was not one native Undo group. " + alignedMaterial);
+            var face = (await Call("material_live", new { sideIds = new[] { 11 } }))["faces"]![0]!;
+            float[] u = AxisNumbers((string)face["uAxis"]!), v = AxisNumbers((string)face["vAxis"]!);
+            Require(Math.Abs(u[3] - 9) < .001f && Math.Abs(u[4] - .5f) < .0001f && Math.Abs(v[3] + 7) < .001f &&
+                (string?)face["material"] == (string?)materialBefore["material"] &&
+                !string.Equals((string?)face["uAxis"], (string?)materialBefore["uAxis"], StringComparison.Ordinal), "Unsaved UV alignment did not match the requested axes/scale/shifts.");
+            Require(JsonNode.DeepEquals((await Call("workshop_inspect", new { brushId = 10 }))["mesh"], oldMesh["mesh"]), "UV alignment changed brush geometry or material.");
+        }
+        finally { if (committed) { await UndoLab(baseline); committed = false; } }
+
+        try
+        {
+            string revision = (string)(await LabState())["revision"]!;
+            var preview = await Call("prefab_live", new { revision, brushIds = new[] { 10 }, position = new[] { 2048, 0, 0 } });
+            Require((bool?)preview["ok"] == true && (string?)preview["mode"] == "preview" &&
+                (int?)preview["result"]?["undoSteps"] == 0 && (int?)preview["report"]?["brushes"] == 1 &&
+                SameLab(baseline, await LabState()), "Live prefab preview changed the scene.");
+            Require((bool?)(await Call("prefab_live", new { revision, brushIds = new[] { 44 }, position = new[] { 2048, 0, 0 }, preview = false }))["ok"] == false,
+                "A displacement brush was accepted as a live prefab.");
+            Require((bool?)(await Call("prefab_live", new { revision = revision + "-stale", brushIds = new[] { 10 }, preview = false }))["ok"] == false,
+                "A stale live prefab revision was accepted.");
+            Require(SameLab(baseline, await LabState()), "Rejected prefab request changed the scene.");
+            var inserted = await Call("prefab_live", new { revision, brushIds = new[] { 10 }, position = new[] { 2048, 0, 0 }, preview = false });
+            committed = IsNative(inserted, "result");
+            Require(committed && inserted["copy"] == null && (bool?)inserted["saved"] == false, "Live prefab was not one unsaved native Undo group. " + inserted);
+            int[] createdIds = inserted["result"]!["createdBrushIds"]!.AsArray().Select(n => (int)n!).ToArray();
+            Require(createdIds.Length == 1 && !baseline["state"]!["brushes"]!.AsArray().Any(b => (int?)b!["id"] == createdIds[0]), "Prefab did not receive a fresh brush ID.");
+            var created = await Call("workshop_inspect", new { brushId = createdIds[0] });
+            var sourceVertices = oldMesh["mesh"]!["vertices"]!.AsArray();
+            var newVertices = created["mesh"]!["vertices"]!.AsArray();
+            Require((double?)created["mesh"]?["volume"] == (double?)oldMesh["mesh"]?["volume"] && sourceVertices.Count == newVertices.Count &&
+                newVertices.All(n => sourceVertices.Any(s => Math.Abs((double)n!["position"]!["x"]! - (double)s!["position"]!["x"]! - 2048) < .001 &&
+                    Math.Abs((double)n["position"]!["y"]! - (double)s["position"]!["y"]!) < .001 &&
+                    Math.Abs((double)n["position"]!["z"]! - (double)s["position"]!["z"]!) < .001)), "Live prefab did not retain the translated source shape.");
+            Require(JsonNode.DeepEquals((await Call("workshop_inspect", new { brushId = 10 }))["mesh"], oldMesh["mesh"]), "Prefab insertion changed its source brush.");
+        }
+        finally { if (committed) { await UndoLab(baseline); committed = false; } }
+        Require(SameLab(baseline, await LabState()) && SameGrids(before, await Snapshot()), "Preview7 scenarios did not restore the original complete scene and grids.");
+
+        async Task CheckWorkset(int changed)
+        {
+            var value = await Call("map_workset", new { action = "get", name = worksetName, liveScene = true });
+            Require((bool?)value["ok"] == true && (bool?)value["validatedLive"] == true &&
+                (int?)value["validation"]?["total"] == 3 && (int?)value["validation"]?["missing"] == 0 &&
+                (int?)value["validation"]?["changed"] == changed && (int?)value["validation"]?["unchanged"] == 3 - changed,
+                "Workset did not detect material change/Undo relative to its retained fingerprint baseline. " + value);
+        }
+        Console.WriteLine("PASS Preview7 material replacement/UV, stale and displacement refusal, verified action history, workset Etag/fingerprints/cleanup, translated live prefab, and one Undo after each edit.");
+    }
+
     var profile = await Call("terrain_profile", new { });
     Require(profile["operations"]?["VMF export"] == null &&
         (int?)profile["operations"]?["Native transaction"]?["calls"] == 1,
@@ -214,7 +371,7 @@ try
     byte[] finalSample = await File.ReadAllBytesAsync(sample);
     Require(sourceBytes.AsSpan().SequenceEqual(finalCopy) && sourceBytes.AsSpan().SequenceEqual(finalSample),
         "A source or fixture file changed on disk.");
-    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, live scene/depth/picking/watch, obsolete pixel rejection, spatial cache, mixed workshop batch, one Undo, Redo, Undo and zero VMF exports. No map saved.");
+    Console.WriteLine("PASS native terrain, invalid batch rollback, stale rejection, mixed XYZ/alpha on two faces, stable IDs, live scene/depth/picking/watch, obsolete pixel rejection, spatial cache, mixed workshop batch, material_live, map_actions, map_workset, prefab_live, Undo restoration and zero VMF exports. No map saved.");
 }
 finally
 {
@@ -232,6 +389,12 @@ static void Require(bool ok, string error)
 }
 static void Refused(JsonNode result) => Require((bool?)result["ok"] == false && (string?)result["mode"] == "refused" &&
     (int?)result["undoSteps"] == 0, "Expected a pre-mutation refusal. Stop and inspect the editor. " + result.ToJsonString());
+static bool IsNative(JsonNode result, string nested) => (bool?)result["ok"] == true && (string?)result["mode"] == "native" &&
+    (int?)result[nested]?["undoSteps"] == 1;
+static long LatestSequence(JsonNode result) => result["entries"]!.AsArray().Select(e => (long?)e!["sequence"] ?? 0).DefaultIfEmpty().Max();
+static float[] AxisNumbers(string value) => value.Replace('[', ' ').Replace(']', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+    .Select(n => float.Parse(n, CultureInfo.InvariantCulture)).ToArray();
+static bool SameLab(JsonNode expected, JsonNode actual) => JsonNode.DeepEquals(expected["state"], actual["state"]);
 static float[] XYZ(JsonNode? n) => n!.AsArray().Select(v => (float)v!).ToArray();
 static IEnumerable<JsonNode?> Grids(JsonNode snapshot) => snapshot["faces"]!.AsArray().OrderBy(f => (int)f!["sideId"]!);
 static JsonNode Vertex(JsonNode snapshot, int side, int row, int column) => Grids(snapshot).Single(f => (int?)f!["sideId"] == side)!["vertices"]!
@@ -275,8 +438,52 @@ async Task<JsonNode> CheckedStatus()
         (bool?)status["shellChannel"] == true && (bool?)status["liveEdits"] == true && status["savedMapVersion"] != null &&
         SamePath((string?)status["openMap"], copy) && (bool?)status["adapter"]?["nativeTerrain"] == true &&
         (bool?)status["adapter"]?["liveScene"] == true && (bool?)status["adapter"]?["nativeWorkshop"] == true &&
+        (bool?)status["adapter"]?["nativeMaterials"] == true &&
         (bool?)status["agentPaused"] != true, "Wrong editor, document, adapter or mode. No test edit is permitted.");
     return status;
+}
+async Task RequirePreview7Tools()
+{
+    var names = new HashSet<string>(StringComparer.Ordinal);
+    string? cursor = null;
+    do
+    {
+        var page = await Rpc("tools/list", cursor == null ? new { } : (object)new { cursor });
+        foreach (var tool in page["tools"]!.AsArray()) names.Add((string)tool!["name"]!);
+        cursor = (string?)page["nextCursor"];
+    } while (cursor != null);
+    Require(new[] { "material_live", "map_actions", "map_workset", "prefab_live" }.All(names.Contains),
+        "The connected CLI lacks Preview7 tools; no lab edit is permitted.");
+}
+async Task<JsonNode> LabState()
+{
+    // Read one stable observation and compare only scene contents, never revision counters or timing.
+    for (int attempt = 0; attempt < 4; attempt++)
+    {
+        var scene = await Call("scene_live", new { includeHidden = true, limit = 250, keys = new[] { "targetname", "model", "angles", "body", "skin" } });
+        var materials = await Call("material_live", new { limit = 256 });
+        Require((bool?)scene["ok"] == true && (bool?)materials["ok"] == true, "Could not read the lab scene/materials.");
+        if ((string?)scene["revision"] != (string?)materials["revision"]) continue;
+        return new JsonObject
+        {
+            ["revision"] = scene["revision"]!.DeepClone(),
+            ["state"] = new JsonObject { ["brushes"] = scene["brushes"]!.DeepClone(), ["entities"] = scene["entities"]!.DeepClone(),
+                ["counts"] = scene["counts"]!.DeepClone(), ["faces"] = materials["faces"]!.DeepClone() },
+        };
+    }
+    throw new InvalidOperationException("The lab scene changed while capturing its restoration baseline.");
+}
+async Task UndoLab(JsonNode expected)
+{
+    // Exactly one posted Undo for exactly one acknowledged native Undo group.
+    Require((bool?)(await Call("undo", new { }))["ok"] == true, "Undo was refused. Inspect the lab before continuing.");
+    var waited = Stopwatch.StartNew();
+    do
+    {
+        if (SameLab(expected, await LabState())) return;
+        await Task.Delay(50, timeout.Token);
+    } while (waited.Elapsed < TimeSpan.FromSeconds(3));
+    throw new InvalidOperationException("One Undo did not restore all lab brush/entity/material/UV contents. Stop; do not post another Undo.");
 }
 async Task<JsonNode> Snapshot()
 {

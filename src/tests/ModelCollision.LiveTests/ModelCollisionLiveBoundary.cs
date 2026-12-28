@@ -16,8 +16,9 @@ namespace HammerMcp.Server
     {
         public sealed record Config;
         public sealed record Selection(Config? Active);
-        public Selection Select(string? name) => new(null);
-        public AssetResolver? Assets(Config config) => null;
+        public AssetResolver? Resolver { get; init; }
+        public Selection Select(string? name) => new(Resolver == null ? null : new Config());
+        public AssetResolver? Assets(Config config) => Resolver;
     }
 }
 
@@ -25,11 +26,32 @@ namespace HammerMcp.Server.Tools
 {
     internal sealed record WorldRead(string Path, int? SavedVersion, string Revision, ModelCollisionScene Scene);
     internal sealed record ModelCollisionScene(IReadOnlyDictionary<int, VmfBrush> Brushes, IReadOnlyDictionary<int, VmfEntity> Entities);
+    public sealed record WorkshopResult(bool Ok, string Mode, string Message, string? Revision = null,
+        int[]? EditedBrushes = null, int[]? RemovedBrushes = null, int[]? EditedEntities = null,
+        int NewBrushCount = 0, int[]? CreatedBrushIds = null, int UndoSteps = 0, bool? Minimized = null,
+        double? UiMs = null, int? PayloadBytes = null, string? Warning = null);
     public sealed class TerrainTools
     {
         internal WorldRead Frame { get; init; } = null!;
+        internal WorldRead? NextFrame { get; init; }
         internal int Reads { get; private set; }
-        internal WorldRead ReadWorld(string? path = null) { Reads++; return Frame; }
+        internal VmfBrush[]? AppliedSolids { get; private set; }
+        internal int ApplyCalls { get; private set; }
+        internal WorkshopResult? ApplyResult { get; init; }
+        internal WorldRead ReadWorld(string? path = null) { Reads++; return Reads > 1 ? NextFrame ?? Frame : Frame; }
+        internal WorkshopResult ApplySolids(string revision, IReadOnlyList<VmfBrush> solids, bool preview, string operation)
+        {
+            ApplyCalls++;
+            if (revision != Frame.Revision || string.IsNullOrWhiteSpace(operation))
+                throw new InvalidOperationException("Wrong native workshop revision or operation.");
+            if (solids.Any(b => b.EntityId != null || b.Hidden || b.Faces.Any(f => f.HasDisplacement)))
+                throw new InvalidOperationException("Only generated ordinary world solids are supported.");
+            foreach (var solid in solids) _ = ModelCollisionGeometry.FromBrush(solid);
+            AppliedSolids = solids.ToArray();
+            return ApplyResult ?? new(true, preview ? "preview" : "native", preview ? "Planned, no changes." : "Applied and verified.",
+                preview ? revision : "native-r2", NewBrushCount: solids.Count,
+                CreatedBrushIds: preview ? null : Enumerable.Range(10000, solids.Count).ToArray(), UndoSteps: preview ? 0 : 1);
+        }
     }
     internal static class WorkshopFile
     {
@@ -49,5 +71,6 @@ namespace ModelContextProtocol.Server
         public string Name { get; set; } = "";
         public bool ReadOnly { get; set; }
         public bool Destructive { get; set; }
+        public bool Idempotent { get; set; }
     }
 }

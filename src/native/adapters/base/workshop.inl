@@ -9,7 +9,8 @@ struct ChangeSet {
     std::vector<Plane> planes;
     std::vector<std::pair<std::string, std::string>> keys, connections;
     std::array<float, 3> origin{};
-    bool move = false;
+    std::vector<std::string> erased;
+    bool move = false, replaceOutputs = false;
 };
 
 std::string Text(Input& input, int limit, bool empty = false) {
@@ -32,7 +33,7 @@ float Coordinate(Input& input) {
     return x;
 }
 
-void ReadEntity(Input& input, ChangeSet& op) {
+void ReadEntity(Input& input, ChangeSet& op, Address base) {
     auto data = op.object + 0x190;
     Require(Get<Address>(data) == Get<Address>(op.object) + 0x2a8, "Unexpected entity property interface.");
     int moving = input.Next<int>();
@@ -42,16 +43,34 @@ void ReadEntity(Input& input, ChangeSet& op) {
     }
     int count = input.Next<int>();
     Require(count >= 0 && count <= 64, "At most 64 properties per entity.");
-    for (int i = 0; i < count; ++i) {
+    std::array<uint8_t, 0x1b2> body;
+    ReadBlock(op.object, body.data(), body.size());
+    std::map<std::string, size_t> lengths;
+    std::string row;
+    scene::Properties(row, body.data(), &lengths);
+    std::set<std::string> seen;
+    auto readKey = [&](bool deleting) {
         auto key = Text(input, 75);
         for (auto c : key) Require(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-', "Invalid key.");
         for (const char* reserved : {"classname", "id", "origin", "model", "hammerid", "connections"})
             Require(_stricmp(key.c_str(), reserved) != 0, "Reserved key.");
+        std::string canonical = key;
+        for (auto& ch : canonical) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        Require(seen.insert(canonical).second, "Duplicate entity key.");
+        bool present = false;
+        for (const auto& [name, length] : lengths) if (_stricmp(key.c_str(), name.c_str()) == 0) {
+            Require(!present && length <= 1000, "Ambiguous or oversized property.");
+            present = true;
+        }
+        Require(!deleting || present, "Cannot delete a missing property.");
+        return key;
+    };
+    for (int i = 0; i < count; ++i) {
+        auto key = readKey(false);
         op.keys.emplace_back(key, Text(input, 1000, true));
     }
     int outputs = input.Next<int>();
-    Require(outputs >= 0 && outputs <= 128 && (moving || count || outputs) &&
-        Get<int>(data + 0x90) + outputs <= 4096, "Invalid output count or empty operation.");
+    Require(outputs >= 0 && outputs <= 128, "Invalid output count.");
     for (int i = 0; i < outputs; ++i) {
         auto key = Text(input, 120);
         std::string value;
@@ -62,6 +81,17 @@ void ReadEntity(Input& input, ChangeSet& op) {
         }
         op.connections.emplace_back(key, value);
     }
+    if (op.kind == 6) {
+        Require(Get<Address>(data) == base + 0x9a9880 && Get<Address>(base + 0x9a9890) == base + 0x21fcb0,
+            "Unexpected property deletion interface.");
+        int replace = input.Next<int>(), deletes = input.Next<int>();
+        Require((replace == 0 || replace == 1) && deletes >= 0 && deletes <= 64 - count && (replace || deletes),
+            "Invalid entity edit flags.");
+        op.replaceOutputs = replace != 0;
+        for (int i = 0; i < deletes; ++i) op.erased.push_back(readKey(true));
+    }
+    Require((moving || count || outputs || op.replaceOutputs || !op.erased.empty()) &&
+        (op.replaceOutputs || Get<int>(data + 0x90) <= 4096 - outputs), "Too many outputs or empty operation.");
 }
 
 std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
@@ -79,15 +109,15 @@ std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
         auto& op = plan.emplace_back();
         op.kind = input.Next<int>();
         op.id = input.Next<int>();
-        Require(op.kind >= 1 && op.kind <= 4, "Unknown workshop operation.");
+        Require(op.kind >= 1 && op.kind <= 6, "Unknown workshop operation.");
         if (op.kind == 3) Require(op.id == 0, "New brush IDs belong to Hammer.");
         else {
-            auto found = objects.find({op.kind == 2 ? 2 : 1, op.id});
+            auto found = objects.find({(op.kind == 2 || op.kind == 6) ? 2 : 1, op.id});
             Require(found != objects.end(), "Missing, hidden, grouped or duplicate target.");
             op.object = found->second;
             objects.erase(found);
         }
-        if (op.kind == 2) { ReadEntity(input, op); continue; }
+        if (op.kind == 2 || op.kind == 6) { ReadEntity(input, op, d.base); continue; }
         std::set<int> ids;
         if (op.object) {
             int n = Get<int>(op.object + 0x1b0);
@@ -104,13 +134,14 @@ std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
             continue;
         }
         int n = input.Next<int>();
-        Require(n >= 4 && n <= 128 && (!op.object || n == static_cast<int>(ids.size())), "Unexpected face count.");
+        if (op.kind == 5) Require(n > 0 && n <= 128 && n <= ids.size(), "Invalid material face selection.");
+        else Require(n >= 4 && n <= 128 && (!op.object || n == static_cast<int>(ids.size())), "Unexpected face count.");
         for (int k = 0; k < n; ++k) {
             Plane plane{};
             plane.id = input.Next<int>();
             Require(op.object ? ids.erase(plane.id) == 1 : plane.id == 0, "Unknown face ID.");
-            for (auto& f : plane.points) f = Coordinate(input);
-            if (!op.object) {
+            if (op.kind != 5) for (auto& f : plane.points) f = Coordinate(input);
+            if (!op.object || op.kind == 5) {
                 plane.material = Text(input, 220);
                 plane.u = Text(input, 180);
                 plane.v = Text(input, 180);
@@ -125,6 +156,10 @@ std::vector<ChangeSet> Decode(const Document& d, const Request& request) {
 void Entity(const Document& d, const ChangeSet& op) {
     auto obj = op.object;
     auto props = obj + 0x190;
+    for (const auto& key : op.erased)
+        reinterpret_cast<void(*)(Address, const char*)>(d.base + 0x21fcb0)(props, key.c_str());
+    if (op.replaceOutputs)
+        reinterpret_cast<void(*)(Address)>(d.base + 0x64750)(props);
     for (const auto& [key, value] : op.keys)
         reinterpret_cast<void(*)(Address, const char*, const char*)>(d.base + 0x2231b0)(props, key.c_str(), value.c_str());
     for (const auto& [key, value] : op.connections)
@@ -139,17 +174,19 @@ void Entity(const Document& d, const ChangeSet& op) {
     reinterpret_cast<void(*)(Address, int)>(d.base + 0x20cb60)(obj, 3);
 }
 
-void SetPlane(Address base, Address face, const Plane& plane) {
+void SetPlane(Address base, Address face, const Plane& plane, bool materialOnly) {
     struct SideContext { Address face; Address texture; bool badAxes; } side{face, 0, false};
-    const auto& p = plane.points;
-    char text[320];
-    int written = std::snprintf(text, sizeof(text), "(%.9g %.9g %.9g) (%.9g %.9g %.9g) (%.9g %.9g %.9g)",
-        p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],p[8]);
-    Require(written > 0 && written < sizeof(text), "Invalid face plane.");
     auto field = reinterpret_cast<int(*)(const char*, const char*, SideContext*)>(base + 0x22da70);
-    field("plane", text, &side);
-    reinterpret_cast<void(*)(Address)>(base + 0x226b60)(face);
-    if (!plane.id) {
+    if (!materialOnly) {
+        const auto& p = plane.points;
+        char text[320];
+        int written = std::snprintf(text, sizeof(text), "(%.9g %.9g %.9g) (%.9g %.9g %.9g) (%.9g %.9g %.9g)",
+            p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],p[8]);
+        Require(written > 0 && written < sizeof(text), "Invalid face plane.");
+        field("plane", text, &side);
+        reinterpret_cast<void(*)(Address)>(base + 0x226b60)(face);
+    }
+    if (!plane.id || materialOnly) {
         field("uaxis", plane.u.c_str(), &side);
         field("vaxis", plane.v.c_str(), &side);
         Require(!side.badAxes, "Invalid material axes.");
@@ -186,7 +223,11 @@ void Solid(const Document& d, ChangeSet& op, Address history) {
         }
         Require(face && Get<Address>(face) == base + 0x9a9920 && Get<Address>(face + 0x40) == solid,
             "Face ownership changed.");
-        SetPlane(base, face, plane);
+        SetPlane(base, face, plane, op.kind == 5);
+    }
+    if (op.kind == 5) {
+        reinterpret_cast<void(*)(Address, int)>(base + 0x20cb60)(solid, 3);
+        return;
     }
     auto rebuild = reinterpret_cast<bool(*)(Address, int, Address)>(base + 0x253e20);
     Require(rebuild(solid, 0, 0) && Get<int>(solid + 0x1b0) == op.planes.size(), "Hammer rejected the convex solid.");
@@ -209,10 +250,10 @@ void Apply(const Document& d, std::vector<ChangeSet>& plan, bool& started) {
     Require(history != 0, "History unavailable.");
     started = true;
     reinterpret_cast<void(*)(Address, Address, Address, int)>(d.base + 0x89810)(history, 0, d.base + 0x9995a0, 0);
-    for (const auto& op : plan) if (op.kind <= 2)
+    for (const auto& op : plan) if (op.kind <= 2 || op.kind == 5 || op.kind == 6)
         reinterpret_cast<void(*)(Address, Address)>(d.base + 0x89210)(history, op.object);
     for (auto& op : plan) {
-        if (op.kind == 2) Entity(d, op);
+        if (op.kind == 2 || op.kind == 6) Entity(d, op);
         else Solid(d, op, history);
     }
     reinterpret_cast<void(*)(Address, int)>(d.base + 0xd2850)(d.doc, 1);

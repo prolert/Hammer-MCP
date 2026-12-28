@@ -401,6 +401,13 @@ public sealed class BrushTools(HammerTarget target, ActivityLog log)
 
                 var message = $"brush #{brush.Id}: {operation.ToString().ToLowerInvariant()} applied in Hammer";
                 log.Write($"brush: {message}");
+                if (editor.Path != null) MapActivity.Record(editor.Path, () => new(operation.ToString().ToLowerInvariant() + "_brush", "verified")
+                {
+                    Objects = operation == Operation.Delete ? [] : [MapActivity.Brush(brush.Id)],
+                    Deleted = operation == Operation.Delete ? [MapActivity.Brush(brush.Id)] : [],
+                    Motions = operation == Operation.Move
+                        ? [new MapActionMotion(MapActivity.Brush(brush.Id)) { Delta = MapActivity.Point(values) }] : []
+                });
                 return new(true, message, brush.Id);
             }
             catch (Exception ex) when (IsEditorError(ex))

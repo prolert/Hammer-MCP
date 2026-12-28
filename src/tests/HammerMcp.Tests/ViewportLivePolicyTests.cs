@@ -5,6 +5,16 @@ namespace HammerMcp.Tests;
 public sealed class ViewportLivePolicyTests
 {
     [Fact]
+    public void ExplicitEditorRenderCanRunWhileMinimizedWithoutTriggeringAutomaticCapture()
+    {
+        var policy = new ViewportLivePolicy();
+        policy.CaptureFailed("x", "blank");
+        Assert.True(policy.Choose("x", "editor", true).AttemptCapture);
+        Assert.False(policy.Choose("x", "auto", true).AttemptCapture);
+        Assert.False(policy.Choose("x", "auto", false).AttemptCapture);
+    }
+
+    [Fact]
     public void AutomaticModeStopsRepeatedCaptureAfterAnUnavailableSurface()
     {
         var policy = new ViewportLivePolicy();
@@ -37,5 +47,15 @@ public sealed class ViewportLivePolicyTests
         Assert.False(policy.Choose("editor1", "auto", minimized: false).AttemptCapture);
         Assert.True(policy.Choose("editor2", "auto", minimized: false).AttemptCapture);
         Assert.Throws<ArgumentException>(() => policy.Choose("editor2", "desktop", minimized: false));
+    }
+
+    [Fact]
+    public void GpuIsExplicitAndIndependentOfFailedPrintWindowCapture()
+    {
+        var policy = new ViewportLivePolicy();
+        policy.CaptureFailed("editor1", "PrintWindow blank");
+        Assert.True(policy.Choose("editor1", "gpu", minimized: false).AttemptCapture);
+        Assert.False(policy.Choose("editor1", "auto", minimized: false).AttemptCapture);
+        Assert.False(policy.Choose("editor1", "gpu", minimized: true).AttemptCapture);
     }
 }

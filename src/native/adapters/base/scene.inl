@@ -62,7 +62,7 @@ void Face(std::string& row, const uint8_t* f, Address base, Address solid) {
     for (int i = 0; i < count; ++i) Floats(row, points.data() + i * stride, 3);
 }
 
-void Properties(std::string& row, const uint8_t* body) {
+void Properties(std::string& row, const uint8_t* body, std::map<std::string, size_t>* lengths = nullptr) {
     const auto nodes = Field<Address>(body, 0x1a0);
     int allocated = Field<int>(body, 0x1a8);
     std::vector<uint16_t> stack{ Field<uint16_t>(body, 0x1b0) };
@@ -79,6 +79,8 @@ void Properties(std::string& row, const uint8_t* body) {
         ReadBlock(nodes + size_t(i) * item.size(), item.data(), item.size());
         Text(row, item.data() + 0x10, 0x50);
         Text(row, item.data() + 0x60, 0x400);
+        if (lengths) lengths->emplace(reinterpret_cast<const char*>(item.data() + 0x10),
+            std::strlen(reinterpret_cast<const char*>(item.data() + 0x60)));
         stack.push_back(Field<uint16_t>(item.data(), 0));
         stack.push_back(Field<uint16_t>(item.data(), 2));
     }

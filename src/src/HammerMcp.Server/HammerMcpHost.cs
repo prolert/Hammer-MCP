@@ -52,6 +52,9 @@ public static class HammerMcpHost
             }));
 
         mcp.WithTools(new MapMemoryTools(target) { AllowWrites = options.AllowsShell });
+        var actions = new MapActionTools(target) { AllowWrites = options.AllowsShell };
+        if (options.AllowsShell) mcp.WithTools(actions);
+        else mcp.WithTools(new[] { McpServerTool.Create(actions.Read) });
         var brushes = new BrushTools(target, log);
         var terrain = new TerrainTools(target, brushes, registry, gameData, log);
         if (options.AllowsShell && target.SavedVmf == null)
@@ -63,6 +66,7 @@ public static class HammerMcpHost
         mcp.WithTools(scene).WithTools(new SceneReviewTools(target, gameData, scene))
             .WithTools(new PlayerRouteTools(target));
         var live = options.AllowsShell && target.SavedVmf == null ? terrain : null;
+        mcp.WithTools(new MapWorksetTools(target, live) { AllowWrites = options.AllowsShell });
         mcp.WithTools(new SpatialTools(target, live));
         void RegisterWorkshop<T>(T instance) where T : class
         {
@@ -72,12 +76,20 @@ public static class HammerMcpHost
                 .Select(m => McpServerTool.Create(m, instance)));
         }
         RegisterWorkshop(new MaterialWorkshopTools(target, gameData));
-        RegisterWorkshop(new ModelCollisionTools(target, gameData, live));
+        var collisions = new ModelCollisionTools(target, gameData, live);
+        RegisterWorkshop(collisions);
         RegisterWorkshop(new BrushGeometryTools(target));
         RegisterWorkshop(new PrefabTools(target));
         RegisterWorkshop(new EntityIoTools(target, live));
         if (options.AllowsShell) mcp.WithTools(new ProceduralTools(target));
-        if (live != null && options.AllowsLiveEdits) mcp.WithTools(new NativeWorkshopTools(terrain));
+        if (live != null && options.AllowsLiveEdits)
+        {
+            mcp.WithTools(new NativeWorkshopTools(terrain))
+                .WithTools(new AutoClipLiveTools(collisions))
+                .WithTools(new MaterialLiveTools(terrain))
+                .WithTools(new ManualVisgroupTools(terrain))
+                .WithTools(new PrefabLiveTools(target, terrain));
+        }
         var placement = new PlacementTools(target, gameData);
         if (options.AllowsShell)
             mcp.WithTools(placement);

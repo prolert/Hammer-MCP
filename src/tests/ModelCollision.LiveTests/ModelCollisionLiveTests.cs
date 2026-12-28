@@ -60,4 +60,70 @@ public sealed class ModelCollisionLiveTests
         Assert.Contains("preview-only", json.GetProperty("error").GetString());
         Assert.Equal(0, terrain.Reads);
     }
+
+    [Fact]
+    public void NativeAutoclipDefaultsToVerifiedWorkshopPreviewAndKeepsSourceBrush()
+    {
+        var (tools, terrain, id) = Setup();
+        var json = JsonSerializer.SerializeToElement(new AutoClipLiveTools(tools).Generate("native-r1", brushIds: [id]));
+        Assert.True(json.GetProperty("ok").GetBoolean());
+        Assert.True(json.GetProperty("preview").GetBoolean());
+        Assert.Equal("preview", json.GetProperty("mode").GetString());
+        Assert.False(json.TryGetProperty("sourceHash", out _));
+        var solid = Assert.Single(terrain.AppliedSolids!);
+        Assert.All(solid.Faces, side => Assert.Equal("TOOLS/TOOLSPLAYERCLIP", side.Material));
+        Assert.Equal(0, solid.PlanePointMin.X);
+        Assert.Equal(8, solid.PlanePointMax.X);
+        Assert.NotEqual(id, solid.Id);
+        Assert.Single(terrain.Frame.Scene.Brushes);
+        Assert.True(json.GetProperty("proposal").GetProperty("provisionalIds").GetBoolean());
+    }
+
+    [Fact]
+    public void NativeAutoclipReturnsAssignedIdsAfterVerifiedNativeCommit()
+    {
+        var (tools, terrain, id) = Setup();
+        var json = JsonSerializer.SerializeToElement(tools.GenerateLive("native-r1", brushIds: [id], preview: false));
+        Assert.True(json.GetProperty("ok").GetBoolean());
+        Assert.Equal("native", json.GetProperty("mode").GetString());
+        Assert.Equal("native-r2", json.GetProperty("revision").GetString());
+        Assert.Equal(10000, Assert.Single(json.GetProperty("createdBrushIds").EnumerateArray()).GetInt32());
+        Assert.Equal(1, json.GetProperty("workshop").GetProperty("UndoSteps").GetInt32());
+        Assert.NotNull(terrain.AppliedSolids);
+    }
+
+    [Fact]
+    public void NativeAutoclipRefusesAStaleRevisionBeforeGeneratingOrApplying()
+    {
+        var (tools, terrain, id) = Setup();
+        var json = JsonSerializer.SerializeToElement(tools.GenerateLive("old-native", brushIds: [id], preview: false));
+        Assert.False(json.GetProperty("ok").GetBoolean());
+        Assert.Contains("revision", json.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Null(terrain.AppliedSolids);
+    }
+
+    [Fact]
+    public void NativeAutoclipRefusesAChangedFrameBeforeApplying()
+    {
+        var (_, original, id) = Setup();
+        var terrain = new TerrainTools { Frame = original.Frame, NextFrame = original.Frame with { Revision = "changed" } };
+        var tools = new ModelCollisionTools(new HammerTarget(), new GameData(), terrain);
+        var json = JsonSerializer.SerializeToElement(tools.GenerateLive("native-r1", brushIds: [id], preview: false));
+        Assert.False(json.GetProperty("ok").GetBoolean());
+        Assert.Null(terrain.AppliedSolids);
+        Assert.Contains("changed", json.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void NativeAutoclipPreservesWorkshopInspectFailureWithoutRetry()
+    {
+        var (_, original, id) = Setup();
+        var terrain = new TerrainTools { Frame = original.Frame, ApplyResult = new(false, "inspect", "Inspect before editing again.") };
+        var tools = new ModelCollisionTools(new HammerTarget(), new GameData(), terrain);
+        var json = JsonSerializer.SerializeToElement(tools.GenerateLive("native-r1", brushIds: [id], preview: false));
+        Assert.False(json.GetProperty("ok").GetBoolean());
+        Assert.Equal("inspect", json.GetProperty("mode").GetString());
+        Assert.Contains("Inspect", json.GetProperty("error").GetString());
+        Assert.Equal(1, terrain.ApplyCalls);
+    }
 }

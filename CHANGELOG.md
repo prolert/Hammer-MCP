@@ -6,6 +6,13 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 7
+
+- Added `visgroup_live` for checked visibility changes to individual manual leaves on the User tab.
+- Added direct D3D9 viewport readback, projection-based surface picking and paired camera tours in minimized Hammer++ 8873 x64. Windows Graphics Capture is a separate option for a visible editor.
+- Added native `material_live`, `prefab_live` and `autoclip_live` tools, entity output replacement and property removal. Each supported edit batch uses one Undo.
+- Added local action history and named object sets with live comparisons. Set `HAMMER_MCP_DISABLE_ACTION_JOURNAL=1` to opt out of automatic journal writes.
+
 ### Terrain & Vision Preview 6
 
 - Added `workshop_inspect` and `workshop_apply` for direct, checked editing of world brush geometry, point origins, properties and appended outputs. One native undo group covers one successful batch. Split and merge replace solids.

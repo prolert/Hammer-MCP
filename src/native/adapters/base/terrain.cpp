@@ -1,6 +1,12 @@
 // Narrow UI-thread bridge for standalone Hammer++ 8873 x64. No modifications to editor code.
 // Verified against a disposable two-tile VMF. Every address below is local to this exact build.
 #include "terrain.h"
+#if defined(_WIN64)
+#include "hmcp.h"
+#include <d3d9.h>
+#include <commctrl.h>
+#include <wrl/client.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -442,6 +448,8 @@ void Number(std::string& result, int n) { Hex(result, &n, sizeof n); }
 
 #include "scene.inl"
 #include "workshop.inl"
+#include "editor_frame.inl"
+#include "manual_filters.inl"
 
 std::string Reply(HWND frame, const std::string& id, Snapshot&& now, bool delta, Clock::time_point started,
                   const std::string& sceneFields) {
@@ -501,6 +509,8 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
         Require(request.boostSeconds >= -1 && request.boostSeconds <= 30 &&
             (!(request.edit || request.changeScene) || request.boostSeconds == -1), "Use boostSeconds 0..30 on a native read.");
         auto active = Active(frame, request.document);
+        if (request.filters) return filters::Run(frame, active, escapedId, request, started);
+        if (request.editorFrame) return editorframe::Capture(active, escapedId, request.maxSize);
         if (request.scene && request.brushId != 0)
             return scene::Faces(active, escapedId, request.brushId);
         bool delta = active == previous.document && !request.revision.empty() && request.revision == previous.revision;

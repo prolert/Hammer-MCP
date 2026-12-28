@@ -9,11 +9,11 @@ public sealed class ViewportLivePolicy
     public Choice Choose(string binding, string source, bool minimized)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(binding);
-        if (source is not ("auto" or "capture" or "scene"))
-            throw new ArgumentException("source must be auto, capture or scene.", nameof(source));
+        if (source is not ("auto" or "capture" or "scene" or "gpu" or "editor"))
+            throw new ArgumentException("source must be auto, capture, scene, gpu or editor.", nameof(source));
         if (source == "scene")
             return new(false, "Software live scene explicitly requested; window capture was skipped.");
-        if (minimized)
+        if (minimized && source != "editor")
             return new(false, "The editor is minimized; window capture was skipped without restoring it.");
         if (source == "auto" && _failedBinding == binding)
             return new(false, "Automatic capture remains disabled after: " + _failure + " Use source=capture to retry explicitly.");

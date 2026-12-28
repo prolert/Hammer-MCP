@@ -166,9 +166,9 @@ public sealed class LiveSceneTools(TerrainTools terrain)
         catch (Exception ex) when (Expected(ex)) { return new { ok = false, error = ex.Message }; }
     }
 
-    [McpServerTool(Name = "scene_watch", ReadOnly = true, Destructive = false)]
-    [Description("Wait for unsaved brush, entity or grid changes since the latest scene_live or scene_watch revision. Reports modified or deleted IDs. Use timeoutMs=0 to check once. No export or UI focus. Polling stops at the end of the call. Does not merge a terrain draft.")]
-    public async Task<object> Watch(string revision, int timeoutMs = 3000, int intervalMs = 350, CancellationToken cancellationToken = default)
+    [McpServerTool(Name = "scene_watch", ReadOnly = false, Destructive = false)]
+    [Description("Wait for unsaved brush, entity or grid changes since the latest scene_live or scene_watch revision. Reports modified or deleted IDs. Use timeoutMs=0 to check once. No export or UI focus. Polling stops at the end of the call. Does not merge a terrain draft. record=true stores changed IDs and center movements in map_actions as observed, without attributing them to any user. Records at most 512 brushes, 512 entities and 256 grids.")]
+    public async Task<object> Watch(string revision, int timeoutMs = 3000, int intervalMs = 350, bool record = false, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -196,7 +196,10 @@ public sealed class LiveSceneTools(TerrainTools terrain)
                     var entities = Report(after.Scene.ChangedEntities(before.Scene));
                     var sides = Report(ReferenceEquals(before.Grids, after.Grids) ? [] :
                         TerrainTools.Differences(before.Grids, after.Grids));
-                    return new { ok = true, changed, after.Revision, brushes, entities, sides, reads, sw.ElapsedMilliseconds };
+                    string? journalWarning = changed && record
+                        ? MapActivity.Record(before.Path, () => MapActivity.Scene("scene_watch", before, after)) : null;
+                    return new { ok = true, changed, after.Revision, brushes, entities, sides, reads, sw.ElapsedMilliseconds,
+                        recorded = changed && record && journalWarning == null && MapActionTools.Journal.Enabled, journalWarning };
                 }
                 await Task.Delay(Math.Min(intervalMs, Math.Max(1, timeoutMs - (int)sw.ElapsedMilliseconds)), cancellationToken);
             }

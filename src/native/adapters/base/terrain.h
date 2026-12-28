@@ -12,7 +12,10 @@ struct Request {
     bool scene = false;
     std::string sceneRevision;
     int brushId = 0;
-    bool outputs = false, changeScene = false;
+    bool outputs = false, changeScene = false, editorFrame = false;
+    int maxSize = 1280;
+    bool filters = false;
+    int groupIndex = -1, desiredState = 0;
 };
 // Called by the adapter on its existing UI timer, pause, disconnect and uninstall.
 void Tick(HWND frame, bool stop = false);

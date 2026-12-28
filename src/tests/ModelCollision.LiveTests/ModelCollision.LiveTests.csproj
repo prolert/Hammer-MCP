@@ -11,5 +11,6 @@
     <ProjectReference Include="../../src/HammerMcp.Core/HammerMcp.Core.csproj" />
     <!-- Exercise the actual tool routing without native editor or disk access. -->
     <Compile Include="../../src/HammerMcp.Server/Tools/ModelCollisionTools.cs" Link="ModelCollisionTools.cs" />
+    <Compile Include="../../src/HammerMcp.Server/Tools/ModelCollisionLiveTools.cs" Link="ModelCollisionLiveTools.cs" />
   </ItemGroup>
 </Project>

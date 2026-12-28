@@ -50,6 +50,7 @@ public sealed class HammerTarget
         };
     }
 
+    internal Tools.FrameProjections Projections { get; } = new();
     internal SemaphoreSlim CameraGate { get; } = new(1, 1);
 
     internal IDisposable? TryUseCamera() => CameraGate.Wait(0) ? new CameraLease(CameraGate) : null;

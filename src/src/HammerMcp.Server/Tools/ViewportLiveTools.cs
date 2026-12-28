@@ -20,14 +20,16 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     [McpServerTool(Name = "viewport_live", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("Return the real current 3D viewport when safe viewport_capture succeeds; otherwise render the unsaved native scene at the current editor camera pose through scene_render(liveScene=true). Never restores, focuses, switches or moves the editor window/camera, and never substitutes saved VMF geometry. source=auto tries viewport capture once per healthy editor binding and remembers blank/unavailable/time-out failures; subsequent auto calls skip the heavy capture. source=scene always bypasses window capture; source=capture explicitly retries it, still falling back if unavailable. Minimized editors skip capture in every mode. Actual viewport and software fallback are explicitly labeled. Fallback requires a live-scene and camera-readable adapter; it matches camera position/direction at render start, while horizontalFov and width/height come from this request and projection/roll are not verified against the viewport. It is not a screenshot: lighting, sky, transparency and engine effects differ. Software results retain renderId for scene_pick. Optional models/textures load game assets as scene_render does; native scene geometry has no disk fallback.")]
+    [Description("Return the real current 3D viewport when safe viewport_capture succeeds; otherwise render the unsaved native scene at the current editor camera pose through scene_render(liveScene=true). Never restores, focuses, switches or moves the editor window/camera, and never substitutes saved VMF geometry. source=auto tries PrintWindow capture and remembers failures; source=capture explicitly retries it; source=scene bypasses capture. source=gpu explicitly opts into supported HWND-only Windows Graphics Capture through a local helper (Windows 10 1903+): captures the editor HWND and copies only the selected 3D pane to CPU, without injection or desktop/monitor capture. GPU is never automatic; it retains the OS capture indicator and falls back on blank/unavailable/timeout. cameraPane selects a zero-based 3D pane ordered by HWND; omit it only when exactly one 3D pane is visible. gpuTimeoutMs=250..5000 bounds native capture plus at most 2 seconds process overhead. source=editor requests one direct D3D9 frame from the verified native editor adapter in Auto mode (one 3D pane). Only this explicit mode may render a minimized editor. Pass optional projectionId to hammer_pick(liveScene=true) with normalized screen coordinates. Sources and fallback reasons are explicitly labeled. Software fallback requires a live-scene and camera-readable adapter, matches camera pose at render start, and uses request FOV/size without verified viewport projection/roll. GPU cannot force a paused editor to redraw or guarantee freshness of its rendered content; HDR color matching is not provided. Software results retain renderId for scene_pick. Native scene geometry has no saved-VMF fallback.")]
     public async Task<CallToolResult> LiveAsync(string source = "auto", int maxSize = 1280,
         int width = 960, int height = 640, float horizontalFov = 75, bool includeHidden = false,
-        bool models = true, bool textures = true, string? configName = null,
+        bool models = true, bool textures = true, string? configName = null, int? cameraPane = null, int gpuTimeoutMs = 1500,
         CancellationToken cancellationToken = default)
     {
-        if (source is not ("auto" or "capture" or "scene"))
-            return Error("source must be auto, capture or scene.");
+        if (source is not ("auto" or "capture" or "scene" or "gpu" or "editor"))
+            return Error("source must be auto, capture, scene, gpu or editor.");
+        if (cameraPane is < 0 or > 31 || gpuTimeoutMs is < 250 or > 5000)
+            return Error("Use cameraPane 0..31 or null and gpuTimeoutMs 250..5000.");
         if (maxSize is < 128 or > 2048 || width is < 128 or > 2048 || height is < 128 or > 2048 ||
             (long)width * height > 2_100_000 || !float.IsFinite(horizontalFov) || horizontalFov is <= 1 or >= 179)
             return Error("Use maxSize/width/height 128..2048, at most 2.1M fallback pixels and horizontalFov >1..<179 degrees.");
@@ -51,17 +53,42 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
             {
                 attemptedCapture = true;
                 CallToolResult captured;
-                try { captured = await _viewport.CaptureAsync("3d", maxSize, cancellationToken); }
+                try
+                {
+                    if (source == "editor")
+                    {
+                        if (cameraPane is > 0) return Error("Direct render requires a single 3D pane.");
+                        captured = await EditorFrameAsync(target, editor, maxSize, cancellationToken);
+                    }
+                    else if (source == "gpu")
+                    {
+                        var gpu = await HammerViewportCapture.CaptureGpuAsync(editor, maxSize, cameraPane, gpuTimeoutMs, cancellationToken);
+                        captured = new()
+                        {
+                            Content =
+                            [
+                                new TextContentBlock { Text = JsonSerializer.Serialize(new
+                                {
+                                    captureBackend = "Windows.Graphics.Capture.CreateForWindow", gpu.PaneIndex, gpu.PaneCount,
+                                    gpu.RawWidth, gpu.RawHeight, gpu.FrameTime100ns, width = gpu.Image.Width, height = gpu.Image.Height,
+                                    crop = "selected 3D pane client area", osCaptureIndicator = "retained",
+                                }) },
+                                ImageContentBlock.FromBytes(gpu.Image.Png, "image/png"),
+                            ],
+                        };
+                    }
+                    else captured = await _viewport.CaptureAsync("3d", maxSize, cancellationToken);
+                }
                 catch (Exception e) when (Expected(e)) { captured = Error(e.Message); }
                 cancellationToken.ThrowIfCancellationRequested();
                 EnsureBinding(binding);
                 if (captured.IsError != true && captured.Content.OfType<ImageContentBlock>().Any())
                 {
-                    _policy.CaptureSucceeded(binding);
+                    if (source is "auto" or "capture") _policy.CaptureSucceeded(binding);
                     return Prepend(captured, new
                     {
                         ok = true,
-                        source = "viewport_capture",
+                        source = source == "editor" ? "editor_d3d9" : source == "gpu" ? "windows_graphics_capture" : "viewport_capture",
                         requestedSource = source,
                         fallback = false,
                         attemptedCapture,
@@ -69,12 +96,14 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
                         actualViewport = true,
                         cameraPose = "actual viewport",
                         projection = "actual viewport",
-                        limitations = new[] { "Window capture inherits viewport_capture visibility and blank-surface checks." },
+                        limitations = source == "editor" ? new[] { "Single 3D pane. GPU back-buffer availability depends on the editor build and driver." } : source == "gpu"
+                            ? new[] { "HWND-only WGC crop; no injection or desktop/monitor readback.", "The OS capture indicator remains enabled; HDR color accuracy is not guaranteed.", "A newly received WGC frame does not prove that a paused/background editor redrew its content." }
+                            : new[] { "Window capture inherits viewport_capture visibility and blank-surface checks." },
                     });
                 }
                 fallbackReason = string.Join(" ", captured.Content.OfType<TextContentBlock>().Select(c => c.Text));
                 if (string.IsNullOrWhiteSpace(fallbackReason)) fallbackReason = "Viewport capture returned no usable image.";
-                _policy.CaptureFailed(binding, fallbackReason);
+                if (source is "auto" or "capture") _policy.CaptureFailed(binding, fallbackReason);
             }
             cancellationToken.ThrowIfCancellationRequested();
             // eye/target intentionally omitted: SceneTools reads the native current camera.
@@ -105,6 +134,7 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
                 {
                     "Software scene preview, not a captured viewport or direct Hammer render.",
                     "Camera pose is matched; FOV, aspect and roll are not verified against the viewport.",
+                    "cameraPane selects only the GPU crop; fallback uses the adapter's current camera, which can differ from another selected pane.",
                     "No baked lighting, shaders, sky or transparent material simulation; assets may be unavailable.",
                     "Native scene geometry has no saved-VMF fallback; capture failures are remembered until source=capture retries.",
                 },
@@ -112,6 +142,38 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
         }
         catch (Exception e) when (Expected(e)) { return Error(e.Message); }
         finally { _gate.Release(); }
+    }
+
+    // Caller owns the shared camera lease for the complete view or tour.
+    internal static async Task<CallToolResult> EditorFrameAsync(HammerTarget target, HammerProcess editor,
+        int maxSize, CancellationToken cancellationToken)
+    {
+        if (target.Adapter is not { CanRenderFrame: true } adapter)
+            throw new InvalidOperationException("Require hammer_status.adapter.editorFrame.");
+        var document = new HammerBrushWindow(editor).Document;
+        var result = await adapter.EditorFrameAsync(document, maxSize, cancellationToken);
+        if ((string?)result["type"] != "editor_frame")
+            throw new InvalidOperationException((string?)result["message"] ?? "Editor rendering was refused.");
+        int w = (int?)result["width"] ?? 0, h = (int?)result["height"] ?? 0;
+        if (w is < 1 or > 8192 || h is < 1 or > 8192 || (long)w * h > GpuCaptureFrame.MaxPixels ||
+            (string?)result["bgra"] is not { } pixels || pixels.Length != w * h * 8)
+            throw new InvalidOperationException("Invalid direct render dimensions.");
+        if (new HammerBrushWindow(editor).Document != document || !ReferenceEquals(target.Adapter, adapter) || target.Control.Paused)
+            throw new InvalidOperationException("Document or adapter changed during direct rendering.");
+        var image = HammerViewportCapture.EncodeGpu(new(w, h, Convert.FromHexString(pixels), 0), maxSize, "Editor D3D9");
+        return new()
+        {
+            Content =
+            [
+                new TextContentBlock { Text = JsonSerializer.Serialize(new
+                {
+                    projectionId = target.Projections.Remember(editor, document, (string?)result["projection"]),
+                    captureBackend = "Hammer++ Direct3D9", rawWidth = (int?)result["rawWidth"] ?? w,
+                    rawHeight = (int?)result["rawHeight"] ?? h, width = image.Width, height = image.Height
+                }) },
+                ImageContentBlock.FromBytes(image.Png, "image/png"),
+            ],
+        };
     }
 
     private static string Bind(HammerProcess editor)
@@ -139,7 +201,7 @@ public sealed class ViewportLiveTools(HammerTarget target, SceneTools scene)
         Content = [new TextContentBlock { Text = message }],
     };
 
-    private static bool Expected(Exception e) => e is InvalidOperationException or IOException or TimeoutException or
+    private static bool Expected(Exception e) => e is InvalidOperationException or InvalidDataException or IOException or TimeoutException or
         ArgumentException or UnauthorizedAccessException or NotSupportedException or FormatException or OverflowException or
         JsonException or ExternalException or System.ComponentModel.Win32Exception;
 }

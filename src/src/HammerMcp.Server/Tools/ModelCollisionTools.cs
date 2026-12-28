@@ -12,6 +12,55 @@ namespace HammerMcp.Server.Tools;
 [SupportedOSPlatform("windows")]
 public sealed class ModelCollisionTools(HammerTarget target, GameData data, TerrainTools? terrain)
 {
+    internal object GenerateLive(string revision, int[]? propIds = null, int[]? brushIds = null,
+        string geometry = "physics", string fallback = "none", float sliceHeight = 32, float padding = 0,
+        float precision = .01f, int maxBrushes = 256, bool preview = true, bool includeHidden = false,
+        string? configName = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(revision) || revision.Length > 512 || revision.Any(char.IsControl))
+                throw new ArgumentException("Supply a current scene_live revision.");
+            if (maxBrushes is < 1 or > 256)
+                throw new ArgumentException("Use maxBrushes 1..256 for one native workshop operation.");
+            if (target.Control.Paused) throw new InvalidOperationException("The agent is paused.");
+            var live = terrain ?? throw new InvalidOperationException("Native live scene reader is unavailable.");
+            var frame = live.ReadWorld();
+            if (frame.Revision != revision) throw new InvalidOperationException("Stale scene revision. Refresh scene_live before generating clips.");
+            var bodies = Bodies("", frame, propIds, brushIds, geometry, fallback, includeHidden, configName);
+            var result = ModelCollisionClips.Generate(PreviewBase(frame), bodies, sliceHeight, padding, precision, maxBrushes);
+            var generated = result.BrushIds.ToHashSet();
+            var solids = VmfBrushSnapshot.Parse(new StringReader(result.Text)).Brushes.Where(b => generated.Contains(b.Id)).ToArray();
+            if (solids.Length != generated.Count || solids.Any(b => b.EntityId != null || b.Hidden ||
+                b.Faces.Any(f => f.HasDisplacement || !f.Material.Equals("TOOLS/TOOLSPLAYERCLIP", StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException("Native autoclip requires only generated ordinary world PLAYERCLIP solids.");
+            var proposal = GenerationReport(result, bodies, frame);
+            CheckFrame(frame);
+            // ApplySolids owns the final revision/adapter check, change approval, one Undo group and native verification.
+            // Do not re-check the old revision after a verified commit or retry an inspect result.
+            var applied = live.ApplySolids(revision, solids, preview, "autoclip_live");
+            return new
+            {
+                ok = applied.Ok,
+                source = "native live scene",
+                sourcePath = frame.Path,
+                baseRevision = revision,
+                revision = applied.Revision ?? revision,
+                preview,
+                mode = applied.Mode,
+                message = applied.Message,
+                error = applied.Ok ? null : applied.Message,
+                createdBrushIds = applied.CreatedBrushIds,
+                copy = (string?)null,
+                workshop = applied,
+                proposal
+            };
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or FormatException or OverflowException or NotSupportedException)
+        { return new { ok = false, source = "native live scene", mode = "refused", error = ex.Message }; }
+    }
+
     [McpServerTool(Name = "model_collision", ReadOnly = true, Destructive = false)]
     [Description("Inspect exact transformed Source 1 .phy convex parts or LOD0 render triangles for explicit propIds/brushIds. points are [x,y,z]; rays are [originX,originY,originZ,dirX,dirY,dirZ], normalized internally, in world Hammer units. Physics rays intersect the union of separate parts and preserve holes; exitDistance=null means no exit within maxDistance. geometry=mesh uses StudioPose's first sequence/frame, never the running animation. Open meshes return unknown containment. fallback=mesh must be explicit; missing physics is never silently replaced by model bounds. liveScene=true reads unsaved Hammer++ objects directly through the native scene adapter. No full VMF read, hash, export or write. The document check can read saved header metadata. Saved VMF is the default. No writes or Hammer commands.")]
     public object Inspect(int[]? propIds = null, int[]? brushIds = null, float[][]? points = null, float[][]? rays = null,

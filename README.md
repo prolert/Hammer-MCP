@@ -6,6 +6,8 @@
 
 **Terrain & Vision for Source 1** · [Download for Windows](https://github.com/prolert/Hammer-MCP/releases) · [Mapper quick start](docs/mappers.md) · [Sample VMF](samples/terrain-lab.vmf) · [Workshop guide](docs/workshop.md)
 
+**Direct GPU view and map history.** On the [supported editor build](docs/native-terrain.md), `viewport_live(source="editor")` can request a Direct3D 9 frame while minimized. Pick a surface with `hammer_pick` and its `projectionId`. `map_actions` remembers IDs and movement across sessions. `map_workset` tracks changes to named sets of objects. See the [workshop guide](docs/workshop.md) for live material, entity I/O, PLAYERCLIP and prefab editing.
+
 **Workshop** adds vertex and edge editing, native brush creation and cuts, entity I/O, batch ray tests, PLAYERCLIP from model geometry, texture tools, procedural shapes, prefabs and VisGroups. [Check the live and file modes](docs/workshop.md#choose-the-source-and-output-mode) before editing.
 
 Edit terrain, inspect a 3D scene and test player clearance on your own maps. Run `--vmf` without an editor or connect to Hammer++. On [Hammer++ 8873 x64](docs/terrain-vision.md#5-apply), apply multiple grid edits with one Undo and keep the original brush and side IDs. The editor can stay minimized. [Live scene tools](docs/native-terrain.md#live-scene) read unsaved geometry, resolve selections and pick up to 128 pixels from one view. This fork builds on [EpicMorg/develop](https://github.com/EpicMorg/Hammer-MCP/tree/develop).

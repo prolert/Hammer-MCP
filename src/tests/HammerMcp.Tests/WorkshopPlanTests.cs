@@ -12,6 +12,27 @@ public sealed class WorkshopPlanTests
     };
 
     [Fact]
+    public void InsertionsAndTextureUpdatesCannotSmuggleGeometryOrInvalidFields()
+    {
+        var box = Assert.Single(WorkshopPlan.Build(Brushes, Entities,
+            new(PrimitivesJson: """[{"kind":"box","origin":[0,0,0],"size":[64,64,64]}]""")).Created);
+        var map = new Dictionary<int, VmfBrush> { [box.Id] = box };
+        var side = box.Faces[0];
+        var change = side with { Material = "dev/dev_measuregeneric01b", UAxis = "[1 0 0 8] 0.25" };
+        Assert.Single(WorkshopPlan.Insert([box]).Created);
+        var plan = WorkshopPlan.PaintMaterials(map, [change]);
+        Assert.Single(plan.Updated);
+        Assert.Equal(5, BitConverter.ToInt32(Convert.FromHexString(plan.Packet), 4));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.Insert([box with { EntityId = 3 }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [change, change]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [change with { Plane = "other" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [change with { UAxis = "[1 0 0 8] 0" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [change with { VAxis = "[0 1 0 NaN] 1" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [change with { Material = "../exterior" }]));
+        Assert.Throws<ArgumentException>(() => WorkshopPlan.PaintMaterials(map, [side]));
+    }
+
+    [Fact]
     public void VerifyTriangularHullUsingExactVerticesAndRejectWrongCorners()
     {
         var request = new WorkshopRequest(PrimitivesJson: """[{"kind":"rock","origin":[324,0,56],"material":"dev/dev_measuregeneric01"}]""");
@@ -42,6 +63,22 @@ public sealed class WorkshopPlanTests
         }
         Assert.Equal(new[] { 801 }, plan.Verify(before, Generated(0)));
         Assert.Throws<InvalidDataException>(() => plan.Verify(before, Generated(1)));
+    }
+
+    [Fact]
+    public void ExtendedEntityOperationsAreExplicitValidatedAndVersioned()
+    {
+        WorkshopPlan Plan(WorkshopEntity entity) => WorkshopPlan.Build(Brushes, Entities, new(Entities: [entity]));
+        var output = new VmfConnection("OnTrigger", "test", "Enable", "", 0, -1);
+        var plan = Plan(new(200, DeleteKeys: ["targetname"], ReplaceOutputs: [output]));
+        Assert.True(plan.NeedsEntityEdit);
+        Assert.Equal(6, BitConverter.ToInt32(Convert.FromHexString(plan.Packet), 4));
+        Assert.False(Plan(new(200, AddOutputs: [output])).NeedsEntityEdit);
+        Assert.Throws<ArgumentException>(() => Plan(new(200, DeleteKeys: ["targetname"], Set: new() { ["TARGETNAME"] = "new" })));
+        Assert.Throws<ArgumentException>(() => Plan(new(200, DeleteKeys: ["missing"])));
+        Assert.Throws<ArgumentException>(() => Plan(new(200, DeleteKeys: ["model"])));
+        Assert.Throws<ArgumentException>(() => Plan(new(200, ReplaceOutputs: [])));
+        Assert.Throws<ArgumentException>(() => Plan(new(200, AddOutputs: [output], ReplaceOutputs: [])));
     }
 
     [Fact]

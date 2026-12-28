@@ -66,6 +66,21 @@ Run the following command on the same desktop as a fresh disposable copy of the 
 dotnet run --file src/tests/TerrainNativeSmoke.cs -- C:\tools\hammer-mcp-cli.exe 1234 C:\maps\lab-copy.vmf samples/terrain-lab.vmf --edit-lab
 ```
 
+### Preview 7 verification and GPU measurements
+
+The optional editor renderer requires `hpp-gmod-8873-x64`, Auto mode, a single 3D pane and the checked shaderapidx9.dll (SHA-256 `6253630b232342a628976ab1a0bcb43caca312028f8636362691914694079777`). The hello flag advertises command availability. The adapter checks the renderer when called. Run the existing smoke command with `HAMMER_MCP_TEST_EDITOR_FRAME=1` to require direct capture and projected picking in addition to the editor tests.
+
+An isolated, non-input Windows desktop hosted minimized Hammer++ with a 1787×1106 textured 3D pane. For each requested maximum size, two warm-ups preceded 11 timed local stdio calls to `viewport_live(source="editor")` on the synthetic two-tile lab. Both paths rendered real D3D9 frames and returned PNGs. The first implementation transferred the native-sized camera pixels and resized in the server. The second scales on the GPU before readback when the driver supports it. The filters differ, so scaled images can differ slightly.
+
+| Maximum dimension | CPU resize median | GPU resize median | Speedup |
+|---|---:|---:|---:|
+| 900 px | 109.92 ms | 36.47 ms | 3.01× |
+| 1280 px | 114.02 ms | 67.20 ms | 1.70× |
+
+These are frame timings. Upstream and Preview 6 lack this exact capture operation. External Windows Graphics Capture could not provide a frame on the isolated desktop. It returned a labeled software fallback.
+
+In a second lab, a point at normalized (0.23, 0.41) hit brush 110, side 111. Moving that brush revealed displacement side 45 at that pixel and moved side 111 to the center ray. A single Undo restored the original image byte-for-byte. Two other tour viewpoints each reproduced their original frames after Undo. A separate verified edit/save/reopen run produced 13 world brushes, 6 point entities and 2 displacements. The saved lab compiled with HL2 VBSP, VVIS and VRAD. These checks do not establish game-specific behavior, performance on other maps, HDR fidelity or compatibility with other graphics drivers.
+
 ### Preview 6 measurements
 
 On a separate non-input Windows desktop, Hammer++ 8873 x64 opened disposable copies of a small test map and a 61.5 MB VMF with 14,518 live solids, 7,500 live entities and 4,104 displacement grids. The comparison uses [EpicMorg develop fa4ced7](https://github.com/EpicMorg/Hammer-MCP/commit/fa4ced736624ea59dfebe97190bf13d77b9f9229), [Preview 5](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.5) and this build. Each row measures a specific task using local stdio after two warm-ups. No map data from the large fixture is distributed.

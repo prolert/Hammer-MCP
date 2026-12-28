@@ -58,9 +58,11 @@ When `hammer_status.adapter.liveScene` is true in Auto mode, try this on your ow
 
 See [live scene](native-terrain.md#live-scene) for scope and measurements.
 
+For a real frame on the verified Hammer++ D3D9 profile, use `viewport_live(source="editor")` even while minimized. Check `actualViewport` and `source`. Use the optional `projectionId` for `hammer_pick(liveScene=true)` with normalized coordinates. Recheck the live scene after an edit. For repeatable before/after views use `camera_tour` with an editor baseline. The helper for `source="gpu"` uses Windows Graphics Capture and requires a non-minimized editor.
+
 ## Work on brushes and entities
 
-Check [the workshop guide](workshop.md) for examples. A native workshop requires `hammer_status.adapter.nativeWorkshop=true`. Inspect, preview and then commit with the same revision. Most generators and metadata tools write a new saved-file copy. Select `viewport_live` to see the current view, including the labeled geometry fallback when minimized.
+Check [the workshop guide](workshop.md) for examples. A native workshop requires `hammer_status.adapter.nativeWorkshop=true`. Inspect, preview and then commit with the same revision. Use `material_live` for ordinary world faces, `autoclip_live` for collision-based PLAYERCLIP and `prefab_live` for ordinary world brush copies. Other file generators and metadata editors can still require a saved-file copy. Review `map_actions` before continuing older work and validate saved object sets with `map_workset` and `liveScene=true`. These local files can contain map paths, IDs and coordinates. Set `HAMMER_MCP_DISABLE_ACTION_JOURNAL=1` before launch to disable automatic recording. Select `viewport_live` to see the current view, including the labeled geometry fallback when minimized.
 
 ## Tool groups
 
@@ -90,6 +92,10 @@ Check [the workshop guide](workshop.md) for examples. A native workshop requires
 - Перемещение вершин и рёбер сохраняет ID. Разрез и объединение заменяют браши и могут потерять членство в группах и данные граней. Снимите выделение. После Undo и Redo читайте ID заново. При ответе `inspect` остановитесь и проверьте историю.
 - Команда `viewport_live` показывает кадр или строит вид из текущей камеры по живой геометрии. При свёрнутом окне она не разворачивает Hammer++. Поле `actualViewport=false` означает программную визуализацию с приблизительной проекцией.
 - Для многократных проверок используйте `spatial_query` и `spatial_raycast`. Параметр `reuseRevision=true` отключает проверку свежести снимка. Список связей даёт `entity_io`. Удаление и замена связей доступны в копии через `entity_batch_copy`.
+- На проверенной сборке с D3D9 используйте `viewport_live(source="editor")`. Этот режим работает и при свёрнутом окне. Проверьте `actualViewport=true` и `source="editor_d3d9"`. Сохраните `projectionId` и вызовите `hammer_pick` с ним, `liveScene=true` и координатами от 0 до 1. Для сравнения ракурсов используйте `camera_tour` с `source="editor"`. Отдельный режим `source="gpu"` использует Windows Graphics Capture и требует развёрнутого окна.
+- Для прямой работы есть `material_live` для граней обычных брашей мира, `prefab_live` для вставки их копий и `autoclip_live` для PLAYERCLIP по моделям. После проверки через `preview=true` передайте ту же ревизию и `preview=false`. Сохраняйте карту в Hammer++ отдельно.
+- `map_actions` помнит историю по полному пути VMF. Записи включают ID и координаты. Переменная окружения `HAMMER_MCP_DISABLE_ACTION_JOURNAL=1` отключает новые записи. В `map_workset` можно запомнить, например, подход к воротам. Перед работой проверяйте этот набор с `liveScene=true`. Данные остаются в локальном профиле Windows.
+- `visgroup_live` читает ручные группы и показывает или скрывает одну видимую строку без дочерних групп на вкладке User. Для возврата задайте `previousShown` с новой ревизией. На Ctrl+Z для фильтров рассчитывать нельзя.
 - Браузер ресурсов, выравнивание текстур, префабы, VisGroups, генераторы и PLAYERCLIP доступны через `--vmf`. Для моделей и текстур добавьте `--game-dir` с папкой игры, где лежит gameinfo.txt. Правки на диске создают отдельный VMF, исходник остаётся на месте.
 
 1. [Скачайте ZIP для Windows](https://github.com/prolert/Hammer-MCP/releases) и распакуйте в доступную для записи папку. Для обычной 64-битной Windows берите x64. Устанавливать .NET отдельно не нужно.

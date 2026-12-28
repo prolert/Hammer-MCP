@@ -205,7 +205,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     private EditResult CreatePoint(string className, Vector3 origin, Dictionary<string, string>? keyValues, Func<string?>? guard = null)
     {
         var kv = keyValues is { Count: > 0 } ? ", " + string.Join(", ", keyValues.Select(p => $"{p.Key} = \"{p.Value}\"")) : "";
-        return Edit($"create {className} at {Xyz(origin)}{kv}", className, origin, expectExisting: false, (session, map) =>
+        return Edit("create_entity", $"create {className} at {Xyz(origin)}{kv}", className, origin, expectExisting: false, (session, map) =>
         {
             var results = new List<string> { Run(session, ShellCommands.EntityCreate(className, origin)) };
             if (results[0].EndsWith("= Ok", StringComparison.Ordinal))
@@ -221,7 +221,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     public EditResult SetKeyValue(string className, float x, float y, float z, string key, string value)
     {
         var origin = new Vector3(x, y, z);
-        return Edit($"set {key} = \"{value}\" on {className} at {Xyz(origin)}", className, origin, expectExisting: true,
+        return Edit("set_entity", $"set {key} = \"{value}\" on {className} at {Xyz(origin)}", className, origin, expectExisting: true,
             (session, _) => [Run(session, ShellCommands.EntitySetKeyValue(className, origin, key, value))]);
     }
 
@@ -230,7 +230,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     public EditResult RotateEntity(string className, float x, float y, float z, float pitch, float yaw, float roll)
     {
         var origin = new Vector3(x, y, z);
-        return Edit($"rotate {className} at {Xyz(origin)} by {Xyz(new Vector3(pitch, yaw, roll))} (pitch yaw roll)", className, origin, expectExisting: true,
+        return Edit("rotate_entity", $"rotate {className} at {Xyz(origin)} by {Xyz(new Vector3(pitch, yaw, roll))} (pitch yaw roll)", className, origin, expectExisting: true,
             (session, _) => [Run(session, ShellCommands.EntityRotateIncremental(className, origin, new Vector3(pitch, yaw, roll)))]);
     }
 
@@ -239,7 +239,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     public EditResult DeleteEntity(string className, float x, float y, float z)
     {
         var origin = new Vector3(x, y, z);
-        return Edit($"delete {className} at {Xyz(origin)}", className, origin, expectExisting: true, (session, map) =>
+        return Edit("delete_entity", $"delete {className} at {Xyz(origin)}", className, origin, expectExisting: true, (session, map) =>
         {
             var line = Run(session, ShellCommands.EntityDelete(className, origin));
             if (line.EndsWith("= Ok", StringComparison.Ordinal))
@@ -252,7 +252,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     /// Runs the edit right away, or (approval mode) once the user applies <paramref name="what"/> in the app or in
     /// Hammer; the address is checked against the saved map at that moment.
     /// </summary>
-    private EditResult Edit(string what, string className, Vector3 origin, bool expectExisting, Func<ShellSession, string, List<string>> action,
+    private EditResult Edit(string operation, string what, string className, Vector3 origin, bool expectExisting, Func<ShellSession, string, List<string>> action,
         Func<string?>? guard = null)
     {
         if (target.Control.Paused)
@@ -269,11 +269,11 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
             return new EditResult(false, $"map file not found: {mapPath} (save the map first)", []);
 
         // approval mode: refuse a bad address before it reaches the user's list
-        if (target.Changes.AskUser && CheckAddress(mapPath, className, origin, expectExisting, out _) is { } refusal)
+        if (target.Changes.AskUser && CheckAddress(mapPath, className, origin, expectExisting, out _, out _) is { } refusal)
             return Refuse(refusal);
 
         return target.Changes.Run(what,
-            () => Apply(mapPath, className, origin, expectExisting, action, guard),
+            () => Apply(operation, mapPath, className, origin, expectExisting, action, guard),
             r => (r.Ok, r.Commands.Count == 0 ? r.Message : $"{r.Message}: {string.Join("; ", r.Commands)}"),
             reason => Refuse(reason));
     }
@@ -282,7 +282,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
     /// Checks the address and runs the edit. With approval this runs when the user applies it, maybe minutes later: the
     /// map may have changed meanwhile (another map opened, the entity moved, a second one placed at the address).
     /// </summary>
-    private EditResult Apply(string mapPath, string className, Vector3 origin, bool expectExisting,
+    private EditResult Apply(string operation, string mapPath, string className, Vector3 origin, bool expectExisting,
         Func<ShellSession, string, List<string>> action, Func<string?>? guard)
     {
         if (target.Control.Paused)
@@ -293,7 +293,7 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
             return Refuse($"another map is open in Hammer now ({now ?? "none"}) - not applied");
         if (!File.Exists(mapPath))
             return Refuse($"map file not found: {mapPath} (save the map first)");
-        if (CheckAddress(mapPath, className, origin, expectExisting, out var count) is { } refusal)
+        if (CheckAddress(mapPath, className, origin, expectExisting, out var count, out var savedId) is { } refusal)
             return Refuse(refusal);
         if (guard?.Invoke() is { } blocked)
             return Refuse(blocked);
@@ -311,14 +311,24 @@ public sealed class EntityTools(HammerTarget target, ActivityLog log, EditJourna
             : expectExisting && count == 0
                 ? $"refused by Hammer: no {At(className, origin)} in the saved map nor in this session's edits"
                 : "some commands were refused by Hammer";
+        // Shell acceptance has no live ID confirmation. Avoid guessing the
+        // ID of a new entity or recording any class, key or property text.
+        if (commands.Count != 0)
+            MapActivity.Record(mapPath, () => new(operation, ok ? "posted" : "inspect")
+            {
+                Objects = savedId is > 0 ? [MapActivity.Entity(savedId.Value)] : []
+            });
         return new EditResult(ok, message, commands);
     }
 
     /// <summary>Null = the address is usable: exactly one entity there (edit) or none (create).</summary>
-    private string? CheckAddress(string mapPath, string className, Vector3 origin, bool expectExisting, out int count)
+    private string? CheckAddress(string mapPath, string className, Vector3 origin, bool expectExisting, out int count, out int? savedId)
     {
         var saved = VmfEntities.Read(mapPath);
         count = journal.Count(mapPath, saved, className, origin);
+        savedId = null;
+        if (expectExisting && count == 1 && saved.At(className, origin).Take(2).ToArray() is [var match])
+            savedId = match.Id;
         var at = At(className, origin);
         if (!expectExisting && count > 0)
             return $"{count} {at} already exist(s); a second one could not be addressed - use other coordinates";

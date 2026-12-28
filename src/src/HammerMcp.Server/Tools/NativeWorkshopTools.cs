@@ -29,14 +29,36 @@ public sealed class NativeWorkshopTools(TerrainTools terrain)
     }
 
     [McpServerTool(Name = "workshop_apply", Destructive = true, Idempotent = false)]
-    [Description("One native Hammer++ Undo group. Require hammer_status.adapter.nativeWorkshop and a scene_live/workshop_inspect revision. Preview first. action=batch supports absolute vertices, edge deltas, or brushIds plus translate [x,y,z]. action=snap/align uses selections; split one or merge convex world brushes using brushIds. Split/merge replace solids and lose editor metadata: clear selection, refresh side IDs after Undo/Redo. Any action can add primitivesJson (procedural_geometry array) and entities [{id,set,origin,addOutputs}]. Printable ASCII. No displacement solids, no disk write. preview=false commits. On mode=inspect stop and check the map, never repeat blindly.")]
+    [Description("One native Hammer++ Undo group. Require hammer_status.adapter.nativeWorkshop and a scene_live/workshop_inspect revision. Preview first. action=batch supports absolute vertices, edge deltas, or brushIds plus translate [x,y,z]. action=snap/align uses selections; split one or merge convex world brushes using brushIds. Split/merge replace solids and lose editor metadata: clear selection, refresh side IDs after Undo/Redo. Any action can add primitivesJson (procedural_geometry array) and entities [{id,set,origin,addOutputs}]. With nativeEntityEdit you may also deleteKeys or replaceOutputs (full list, [] clears, omit addOutputs). Printable ASCII. No displacement solids, no disk write. preview=false commits. On mode=inspect stop and check the map, never repeat blindly.")]
     public WorkshopResult Apply(string revision, WorkshopRequest edit, bool preview = true) =>
         terrain.ApplyWorkshop(revision, edit, preview);
 }
 
 public sealed partial class TerrainTools
 {
-    internal WorkshopResult ApplyWorkshop(string revision, WorkshopRequest edit, bool preview)
+    internal bool NativeMaterialsAvailable => target.Adapter?.CanEditMaterials == true;
+
+    internal WorkshopResult ApplyWorkshop(string revision, WorkshopRequest edit, bool preview) =>
+        RunWorkshop(revision, preview, edit?.Action switch
+        {
+            "batch" when edit.Translate != null => "workshop_translate",
+            "batch" when edit.PrimitivesJson != null => "workshop_create",
+            "batch" when edit.Entities != null => "workshop_entities",
+            "batch" => "workshop_deform",
+            "snap" or "align" or "split" or "merge" => "workshop_" + edit.Action,
+            _ => "workshop_apply"
+        }, scene =>
+            WorkshopPlan.Build(scene.Brushes, scene.Entities, edit ?? throw new ArgumentNullException(nameof(edit))));
+
+    internal WorkshopResult ApplySolids(string revision, IReadOnlyList<VmfBrush> solids, bool preview, string operation) =>
+        RunWorkshop(revision, preview, operation, _ => WorkshopPlan.Insert(solids));
+
+    internal WorkshopResult ApplyMaterials(string revision, IReadOnlyList<VmfBrushFace> faces, bool preview) =>
+        RunWorkshop(revision, preview, "material_live", scene =>
+            NativeMaterialsAvailable ? WorkshopPlan.PaintMaterials(scene.Brushes, faces) :
+            throw new InvalidOperationException("Require hammer_status.adapter.nativeMaterials."));
+
+    private WorkshopResult RunWorkshop(string revision, bool preview, string operation, Func<LiveScene, WorkshopPlan> prepare)
     {
         static WorkshopResult Refuse(string reason) => new(false, "refused", reason);
         long start = Stopwatch.GetTimestamp();
@@ -52,7 +74,9 @@ public sealed partial class TerrainTools
                     return Refuse("Require nativeWorkshop and a current scene_live revision.");
                 before = !preview && _world?.Bound == bound ? _world.Value.Read : ReadWorld(bound.Path);
                 if (before.Revision != revision || _world?.Bound != bound) return Refuse("Stale scene. Read scene_live.");
-                plan = WorkshopPlan.Build(before.Scene.Brushes, before.Scene.Entities, edit);
+                plan = prepare(before.Scene);
+                if (plan.NeedsEntityEdit && !target.Adapter.CanEditEntityData)
+                    return Refuse("Require hammer_status.adapter.nativeEntityEdit.");
             }
             var summary = new WorkshopResult(true, "preview", "Planned, no changes.", revision,
                 plan.Updated.Select(b => b.Id).ToArray(), plan.Removed.ToArray(), plan.Entities.Select(e => e.Id).ToArray(),
@@ -69,6 +93,8 @@ public sealed partial class TerrainTools
                         try
                         {
                             if (Bind().Bound != bound || target.Adapter is not { CanEditScene: true } adapter ||
+                                (plan.NeedsEntityEdit && !adapter.CanEditEntityData) ||
+                                (plan.MaterialChanges.Count > 0 && !adapter.CanEditMaterials) ||
                                 _world?.Bound != bound || _world.Value.Read.Revision != revision)
                                 return Refuse("Active document or snapshot changed. Read scene_live.");
                             sent = true;
@@ -79,8 +105,10 @@ public sealed partial class TerrainTools
                                 throw new InvalidDataException((string?)reply["message"] ?? "No verified result.");
                             var after = DecodeWorld(bound, before, before.Grids, reply, start);
                             var ids = plan.Verify(before.Scene, after.Scene);
+                            var journalError = MapActivity.Record(before.Path, () => MapActivity.Scene(operation, before, after, plan, ids));
                             return summary with
                             {
+                                Warning = journalError == null ? summary.Warning : (summary.Warning + " " + journalError).Trim(),
                                 Mode = "native",
                                 Message = "Applied and verified. Use one Undo to revert.",
                                 Revision = after.Revision,
@@ -95,6 +123,7 @@ public sealed partial class TerrainTools
                         {
                             if (!sent) return Refuse(ex.Message);
                             _world = null;
+                            MapActivity.Record(before.Path, () => new(operation, "inspect") { RevisionBefore = before.Revision, MapVersionBefore = before.SavedVersion });
                             return new WorkshopResult(false, "inspect", ex.Message + " Inspect the document before editing again.");
                         }
                     }

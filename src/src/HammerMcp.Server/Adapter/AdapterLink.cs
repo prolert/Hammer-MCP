@@ -153,6 +153,36 @@ public sealed class AdapterLink
 
     public bool CanUseScene => CanUseTerrain && Hello?.SceneProtocol == 1;
     public bool CanEditScene => CanUseScene && Hello?.WorkshopProtocol == 1;
+    public bool CanFilter => CanEditScene && Hello?.FilterProtocol == 1;
+
+    internal Task<JsonObject> ManualFiltersAsync(nint document, string? revision = null, int group = -1,
+        int desired = 0, string tree = "")
+    {
+        if (!CanFilter || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Manual filters require an active matching editor in Auto mode.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = "manual_filters", ["sceneRevision"] = revision ?? "", ["groupIndex"] = group,
+            ["desiredState"] = desired, ["patch"] = tree,
+            ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }, CancellationToken.None);
+    }
+
+    public bool CanRenderFrame => CanUseTerrain && Hello?.EditorFrameProtocol == 1;
+
+    internal Task<JsonObject> EditorFrameAsync(nint document, int maxSize, CancellationToken cancel)
+    {
+        if (!CanRenderFrame || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Direct rendering requires a matching active Hammer++ adapter in Auto mode.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = "editor_frame", ["maxSize"] = maxSize,
+            ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }, cancel);
+    }
+
+    public bool CanEditEntityData => CanEditScene && Hello?.EntityEditProtocol == 1;
+    public bool CanEditMaterials => CanEditScene && Hello?.MaterialProtocol == 1;
     internal Task<JsonObject> EditSceneAsync(nint document, string revision, string sceneRevision, string patch)
     {
         if (!CanEditScene || target.Control.Paused || document == 0)

@@ -5,7 +5,10 @@ using System.Text;
 namespace HammerMcp.Core.Maps;
 
 public sealed record WorkshopEntity(int Id, Dictionary<string, string>? Set = null, float[]? Origin = null,
-    VmfConnection[]? AddOutputs = null);
+    VmfConnection[]? AddOutputs = null, VmfConnection[]? ReplaceOutputs = null, string[]? DeleteKeys = null)
+{
+    internal bool Extended => ReplaceOutputs != null || DeleteKeys is { Length: > 0 };
+}
 public sealed record WorkshopRequest(string Action = "batch", int[]? BrushIds = null,
     BrushVertexMove[]? Vertices = null, BrushEdgeMove[]? Edges = null,
     BrushVertexSelection[]? Selections = null, double? Grid = null, int[]? NeighborBrushIds = null,
@@ -21,6 +24,7 @@ public sealed class WorkshopPlan
     public List<VmfBrush> Created { get; } = [];
     public List<int> Removed { get; } = [];
     public List<WorkshopEntity> Entities { get; } = [];
+    public bool NeedsEntityEdit => Entities.Any(e => e.Extended);
     public string Packet { get; private set; } = "";
     private readonly Dictionary<VmfBrush, BrushGeometryMesh> _expected = new(ReferenceEqualityComparer.Instance);
     public int Count => Updated.Count + Created.Count + Removed.Count + Entities.Count;
@@ -29,7 +33,102 @@ public sealed class WorkshopPlan
         if (!condition) throw new ArgumentException(message);
     }
 
-    private static string Fragment(IEnumerable<VmfBrush> brushes)
+    private readonly Dictionary<int,VmfBrushFace> _materials = [];
+    public IReadOnlyCollection<VmfBrushFace> MaterialChanges => _materials.Values;
+
+    public static WorkshopPlan Insert(IReadOnlyList<VmfBrush> solids)
+    {
+        ArgumentNullException.ThrowIfNull(solids);
+        Check(solids.Count is >= 1 and <= 256, "Insert 1..256 ordinary solids per batch.");
+        var plan = new WorkshopPlan();
+        foreach (var solid in solids)
+        {
+            Check(solid is { Hidden: false, EntityId: null } && solid.Faces.All(f => !f.HasDisplacement),
+                "Only plain visible world solids can be inserted.");
+            foreach (var f in solid.Faces) ValidateMaterial(f);
+            plan.Created.Add(solid);
+        }
+        plan.Packet = plan.Encode();
+        return plan;
+    }
+
+    private static double[] Axis(string? value)
+    {
+        Field(value!, 180);
+        var tokens = value!.Split([' ', '[', ']'], StringSplitOptions.RemoveEmptyEntries);
+        Check(value.StartsWith('[') && value.Count(c => c == ']') == 1 && tokens.Length == 5,
+            "Expected [x y z shift] scale.");
+        var n = new double[5];
+        for (int i = 0; i < 5; i++)
+            Check(double.TryParse(tokens[i], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]) &&
+                double.IsFinite(n[i]) && Math.Abs(n[i]) < 1e9, "Invalid texture coordinate.");
+        Check(n[0]*n[0]+n[1]*n[1]+n[2]*n[2] > 1e-10 && Math.Abs(n[4]) > 1e-8, "Invalid texture axis or scale.");
+        return n;
+    }
+
+    private static void ValidateMaterial(VmfBrushFace f)
+    {
+        Field(f.Material, 220);
+        Check(!f.Material.Contains("..") && !f.Material.StartsWith('/') && !f.Material.Contains(':') &&
+            !f.Material.Contains('\\'), "Expected a relative Source material name with forward slashes.");
+        Axis(f.UAxis);
+        Axis(f.VAxis);
+    }
+
+    private static bool SameAxes(string? a, string? b) =>
+        Axis(a).Zip(Axis(b)).All(p => Math.Abs(p.First - p.Second) <= Math.Max(0.00002, Math.Abs(p.First) * 1e-6));
+
+    public static WorkshopPlan PaintMaterials(IReadOnlyDictionary<int,VmfBrush> brushes, IReadOnlyList<VmfBrushFace> faces)
+    {
+        Check(faces.Count is >= 1 and <= 256, "Change 1..256 faces.");
+        var plan = new WorkshopPlan();
+        foreach (var f in faces)
+        {
+            ValidateMaterial(f);
+            Check(plan._materials.TryAdd(f.Id, f), "Duplicate material side.");
+        }
+        int count = 0;
+        foreach (var b in brushes.Values)
+        {
+            if (!b.Faces.Any(f => plan._materials.ContainsKey(f.Id))) continue;
+            Get(brushes, b.Id);
+            var modified = b.Faces.ToArray();
+            for (int i = 0; i < modified.Length; i++)
+            {
+                var old = modified[i];
+                if (!plan._materials.TryGetValue(old.Id, out var updated)) continue;
+                Check(old.Plane == updated.Plane && !updated.HasDisplacement, "Texture edits must retain geometry.");
+                Check(!string.Equals(old.Material, updated.Material, StringComparison.OrdinalIgnoreCase) ||
+                    !SameAxes(old.UAxis, updated.UAxis) || !SameAxes(old.VAxis, updated.VAxis), "Unchanged material or axes.");
+                modified[i] = updated;
+                count++;
+            }
+            plan.Updated.Add(b with { Faces = modified });
+        }
+        Check(count == faces.Count, "Missing or ambiguous side.");
+        plan.Packet = plan.Encode();
+        return plan;
+    }
+
+    private void VerifyMaterials(LiveScene before, LiveScene after)
+    {
+        foreach (var b in Updated)
+        {
+            if (!after.Brushes.TryGetValue(b.Id, out var actual) || actual.Faces.Length != b.Faces.Length)
+                throw new InvalidDataException("Material edit changed brush identity.");
+            foreach (var f in b.Faces)
+            {
+                var current = actual.Faces.SingleOrDefault(p => p.Id == f.Id);
+                if (current.Id != f.Id || f.Plane != current.Plane ||
+                    !before.Polygons[f.Id].AsSpan().SequenceEqual(after.Polygons[f.Id]) ||
+                    !string.Equals(f.Material, current.Material, StringComparison.OrdinalIgnoreCase) ||
+                    !SameAxes(f.UAxis, current.UAxis) || !SameAxes(f.VAxis, current.VAxis))
+                    throw new InvalidDataException($"Face #{f.Id} did not match the requested material, axes or polygon.");
+            }
+        }
+    }
+
+    public static string Fragment(IEnumerable<VmfBrush> brushes)
     {
         var sb = new StringBuilder("versioninfo\n{\n\"mapversion\" \"1\"\n}\nworld\n{\n\"id\" \"1\"\n\"classname\" \"worldspawn\"\n");
         foreach (var b in brushes)
@@ -144,24 +243,34 @@ public sealed class WorkshopPlan
                 Check(!e.HasBrushes, "Only point entities support origin changes.");
             }
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in edit.Set ?? [])
+            void Key(string key)
             {
-                Field(pair.Key, 75); Field(pair.Value, 1000, true);
-                Check(seen.Add(pair.Key) && pair.Key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
-                    pair.Key.ToLowerInvariant() is not ("origin" or "id" or "classname" or "hammerid" or "model" or "connections"),
+                Field(key, 75);
+                Check(seen.Add(key) && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
+                    key.ToLowerInvariant() is not ("origin" or "id" or "classname" or "hammerid" or "model" or "connections"),
                     "Duplicate or reserved key. Use origin for movement.");
+                Check((e.KeyValues.GetValueOrDefault(key)?.Length ?? 0) <= 1000, "Previous key value is too long.");
             }
-            foreach (var c in edit.AddOutputs ?? [])
+            foreach (var pair in edit.Set ?? []) { Key(pair.Key); Field(pair.Value, 1000, true); }
+            foreach (var key in edit.DeleteKeys ?? [])
+            {
+                Key(key);
+                Check(e.KeyValues.ContainsKey(key), "Cannot delete a missing property.");
+            }
+            Check(edit.AddOutputs == null || edit.ReplaceOutputs == null, "Specify either addOutputs or replaceOutputs.");
+            Check(edit.ReplaceOutputs == null || !edit.ReplaceOutputs.SequenceEqual(e.Connections), "Output list is unchanged.");
+            var outputs = edit.ReplaceOutputs ?? edit.AddOutputs ?? [];
+            foreach (var c in outputs)
             {
                 ArgumentNullException.ThrowIfNull(c);
                 Field(c.Output, 120); Field(c.Target, 240); Field(c.Input, 240); Field(c.Parameter, 240, true);
                 Check(float.IsFinite(c.Delay) && c.Delay is >= 0 and <= 86400 && (c.TimesToFire == -1 || c.TimesToFire > 0),
                     "Expected nonnegative delay and -1 or a positive firing count.");
             }
-            Check(seen.Count <= 64 && (edit.AddOutputs?.Length ?? 0) <= 128, "Entity operation too large.");
+            Check(seen.Count <= 64 && outputs.Length <= 128, "Entity operation too large.");
             var keys = edit.Set?.Where(k => e.KeyValues.GetValueOrDefault(k.Key) != k.Value).ToDictionary();
             var pos = edit.Origin is { } point && e.Origin != new Vector3(point) ? point : null;
-            Check(keys is { Count: > 0 } || pos != null || edit.AddOutputs is { Length: > 0 }, "Empty entity edit.");
+            Check(keys is { Count: > 0 } || pos != null || edit.Extended || edit.AddOutputs is { Length: > 0 }, "Empty entity edit.");
             plan.Entities.Add(edit with { Set = keys, Origin = pos });
         }
         Check(plan.Count is >= 1 and <= 256, "Batch must contain 1..256 changes.");
@@ -198,7 +307,8 @@ public sealed class WorkshopPlan
             return true;
         }
 
-        foreach (var b in Updated)
+        if (_materials.Count != 0) VerifyMaterials(before, after);
+        else foreach (var b in Updated)
             if (!after.Brushes.TryGetValue(b.Id, out var actual) || !Matches(b, actual, true))
                 throw new InvalidDataException($"Brush #{b.Id} did not match the planned faces.");
         var added = after.Brushes.Values.Where(b => !before.Brushes.ContainsKey(b.Id)).ToList();
@@ -220,7 +330,8 @@ public sealed class WorkshopPlan
             if (!after.Entities.TryGetValue(e.Id, out var actual) || initial.ClassName != actual.ClassName ||
                 (e.Origin != null && actual.Origin != new Vector3(e.Origin)) ||
                 (e.Set?.Any(k => actual.KeyValues.GetValueOrDefault(k.Key) != k.Value) ?? false) ||
-                !actual.Connections.SequenceEqual(initial.Connections.Concat(e.AddOutputs ?? [])))
+                (e.DeleteKeys?.Any(actual.KeyValues.ContainsKey) ?? false) ||
+                !actual.Connections.SequenceEqual(e.ReplaceOutputs ?? initial.Connections.Concat(e.AddOutputs ?? [])))
                 throw new InvalidDataException($"Entity #{e.Id} did not match the planned properties and outputs.");
         }
         return result.ToArray();
@@ -232,19 +343,35 @@ public sealed class WorkshopPlan
         using var writer = new BinaryWriter(buffer, Encoding.UTF8, true);
         void Write(string s) { writer.Write(s.Length); writer.Write(Encoding.ASCII.GetBytes(s)); }
         writer.Write(Count);
-        foreach (var b in Updated) Solid(b, false);
+        foreach (var b in Updated)
+        {
+            if (_materials.Count == 0) { Solid(b, false); continue; }
+            var changes = b.Faces.Where(f => _materials.ContainsKey(f.Id)).ToArray();
+            writer.Write(5); writer.Write(b.Id); writer.Write(changes.Length);
+            foreach (var f in changes)
+            {
+                writer.Write(f.Id); Write(f.Material); Write(f.UAxis!); Write(f.VAxis!);
+            }
+        }
         foreach (var e in Entities)
         {
-            writer.Write(2); writer.Write(e.Id);
+            writer.Write(e.Extended ? 6 : 2); writer.Write(e.Id);
             writer.Write(e.Origin == null ? 0 : 1);
             if (e.Origin != null) foreach (var f in e.Origin) writer.Write(f);
             writer.Write(e.Set?.Count ?? 0);
             foreach (var p in e.Set ?? []) { Write(p.Key); Write(p.Value); }
-            writer.Write(e.AddOutputs?.Length ?? 0);
-            foreach (var c in e.AddOutputs ?? [])
+            var outputs = e.ReplaceOutputs ?? e.AddOutputs ?? [];
+            writer.Write(outputs.Length);
+            foreach (var c in outputs)
             {
                 Write(c.Output); Write(c.Target); Write(c.Input); Write(c.Parameter);
                 Write(c.Delay.ToString("G9", CultureInfo.InvariantCulture)); Write(c.TimesToFire.ToString(CultureInfo.InvariantCulture));
+            }
+            if (e.Extended)
+            {
+                writer.Write(e.ReplaceOutputs != null ? 1 : 0);
+                writer.Write(e.DeleteKeys?.Length ?? 0);
+                foreach (var key in e.DeleteKeys ?? []) Write(key);
             }
         }
         foreach (var b in Created) Solid(b, true);

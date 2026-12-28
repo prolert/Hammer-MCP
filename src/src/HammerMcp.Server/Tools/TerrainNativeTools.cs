@@ -205,6 +205,12 @@ public sealed partial class TerrainTools
             var next = NativeWorkspace(bound, frame);
             _current = next;
             _preview = (bound, frame);
+            MapActivity.Record(bound.Path, () => new("terrain_edit", "verified")
+            {
+                MapVersionBefore = bound.Version, MapVersionAfter = bound.Version,
+                RevisionBefore = before.Revision, RevisionAfter = frame.Revision,
+                Objects = edits.Values.Select(f => MapActivity.Side(f.SideId, f.BrushId)).ToArray()
+            });
             return new(true, "direct", "Verified native batch. Same IDs, unsaved, one Hammer Undo. No VMF export or clipboard use.",
                 BrushIds: edits.Values.Select(f => f.BrushId).Distinct().ToDictionary(id => id),
                 SideIds: edits.Keys.ToDictionary(id => id), UndoSteps: 1, Token: next.Draft.Token,
