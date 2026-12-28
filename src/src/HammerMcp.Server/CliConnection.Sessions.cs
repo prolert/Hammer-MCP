@@ -32,7 +32,7 @@ public sealed partial class CliConnection
     }
 
     internal async Task<object> SessionsAsync(string action, int? pid, string? started, string? expectedMap,
-        bool remember, CancellationToken cancel)
+        bool remember, string? configName, bool preview, bool? autoStart, CancellationToken cancel)
     {
         await _connectionGate.WaitAsync(cancel);
         try
@@ -43,7 +43,7 @@ public sealed partial class CliConnection
                 return new
                 {
                     ok = true, target.AttachedPid, current = target.Current()?.OpenMapPath,
-                    pinned = target.PinnedProject, remembered = _remembered, preferenceError = _preferenceError,
+                    pinned = target.PinnedProject, remembered = _remembered, preferenceError = _preferenceError, startupNote = _startupNote,
                     editors = Editors().Select(e => new
                     {
                         pid = e.Process.ProcessId, started = e.Process.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
@@ -52,6 +52,12 @@ public sealed partial class CliConnection
                 };
             if (target.ActiveOperations != 0 || target.Changes.Busy || target.Changes.AskUser)
                 return new { ok = false, error = "Session busy or waiting for approval." };
+            if (action == "restore")
+            {
+                if (_remembered is not { } projectToRestore || !projectToRestore.Matches(expectedMap))
+                    return new { ok = false, error = "Restore requires the full expectedMap of an already remembered document." };
+                return await RestoreAsync(projectToRestore, configName, preview, autoStart, cancel);
+            }
             if (action == "forget")
             {
                 _preference.Forget();
@@ -62,7 +68,7 @@ public sealed partial class CliConnection
             bool locating = action == "locate";
             if ((!locating && action != "select") || pid is not > 0 || (!locating && string.IsNullOrEmpty(expectedMap)) ||
                 !long.TryParse(started, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks))
-                return new { ok = false, error = "Use list, select or locate with pid/started/expectedMap from list, or forget." };
+                return new { ok = false, error = "Use list, restore, select or locate with pid/started/expectedMap from list, or forget." };
             var editor = Editors().SingleOrDefault(e => e.Process.ProcessId == pid && e.Process.StartedUtcTicks == ticks);
             if (editor == null || !string.Equals(expectedMap, editor.ActiveMap, StringComparison.OrdinalIgnoreCase))
                 return new { ok = false, error = "Editor or active map changed. List current sessions again." };

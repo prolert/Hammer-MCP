@@ -11,6 +11,25 @@ namespace HammerMcp.Server.Tools;
 [SupportedOSPlatform("windows")]
 public sealed class PrefabTools(HammerTarget target)
 {
+    [McpServerTool(Name = "prefab_complex_insert", ReadOnly = false, Destructive = false, OpenWorld = false)]
+    [Description("Insert a complex Source 1 VMF prefab into a separate saved-map copy, preserving nested editor groups, manual VisGroups, colors, hidden state, scalar metadata and closed entity I/O. Requires explicit absolute prefabPath, namespace, position [x,y,z] and optional anchor [x,y,z]. preview=true returns prefabHash and canonical previewHash. preview=false requires both expectedPrefabHash and expectedPreviewHash and writes a NEW outputPath. expectedHash guards the saved destination. Does not change the live editor. Group and VisGroup IDs are remapped above all destination IDs, namespaced VisGroup/targetname collisions are refused. Brush entities, displacements, instances, scripts and unsupported dependencies remain refusals.")]
+    public object InsertComplex(string prefabPath,string nameSpace,float[] position,float[]? anchor=null,bool preview=true,
+        string? outputPath=null,string? expectedHash=null,string? expectedPrefabHash=null,string? expectedPreviewHash=null) =>
+        WorkshopFile.Run(target,preview,outputPath,text=>
+        {
+            if(!Path.IsPathFullyQualified(prefabPath) || !prefabPath.EndsWith(".vmf",StringComparison.OrdinalIgnoreCase) ||
+                new Uri(prefabPath).IsUnc || prefabPath.StartsWith(@"\\",StringComparison.Ordinal))
+                throw new ArgumentException("prefabPath must be an absolute local .vmf path.");
+            using var file=new FileStream(prefabPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length>PrefabComplexPlan.MaxBytes) throw new InvalidDataException("Complex prefab exceeds 2 MiB.");
+            var bytes=new byte[checked((int)file.Length)];file.ReadExactly(bytes);
+            string hash=PrefabLiveGeometry.VerifyFileHash(bytes,expectedPrefabHash,!preview);
+            var saved=TerrainTools.ReadSaved(prefabPath);
+            var result=PrefabComplexInsert.Insert(text,saved.Text,nameSpace,Position(anchor??[0,0,0],nameof(anchor)),Position(position,nameof(position)));
+            _=PrefabComplexNative.VerifyPreviewHash(result.Prepared,expectedPreviewHash,!preview);
+            return (result.Text,new { prefabPath=Path.GetFullPath(prefabPath),prefabHash=hash,previewHash=result.Prepared.PreviewHash,changes=result.Report });
+        },expectedHash);
+
     [McpServerTool(Name = "prefab_export", ReadOnly = false, Destructive = false, OpenWorld = false)]
     [Description("Export 1-10000 entity/solid objectIds from a saved Source 1 VMF to a standalone VMF prefab. anchor [x,y,z] defaults to [0,0,0]; geometry is translated by -anchor. Selecting a brush entity includes its solids; a solid belonging to an unselected entity is refused. Requires closed internal targetname/output dependencies; refuses displacement, overlay, instance, script and unclassified spatial/reference dependencies. Preserves materials and texture phase. Removes editor group/visgroup memberships and normalizes VMF formatting/comments. preview=true by default; preview=false writes a NEW outputPath copy through WorkshopFile, never overwriting the map or live editor. expectedHash guards the saved source.")]
     public object Export(int[] objectIds, float[]? anchor = null, bool preview = true, string? outputPath = null, string? expectedHash = null) =>

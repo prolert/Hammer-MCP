@@ -509,6 +509,7 @@ std::string Run(HWND frame, const std::string& escapedId, const Request& request
         Require(request.boostSeconds >= -1 && request.boostSeconds <= 30 &&
             (!(request.edit || request.changeScene) || request.boostSeconds == -1), "Use boostSeconds 0..30 on a native read.");
         auto active = Active(frame, request.document);
+        if (request.manualGroups) return manualgroups::Run(frame, active, escapedId, request, started);
         if (request.filters) return filters::Run(frame, active, escapedId, request, started);
         if (request.editorFrame) return editorframe::Capture(active, escapedId, request.maxSize);
         if (request.scene && request.brushId != 0)

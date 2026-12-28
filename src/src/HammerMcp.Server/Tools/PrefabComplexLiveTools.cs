@@ -12,10 +12,11 @@ namespace HammerMcp.Server.Tools;
 public sealed class PrefabComplexLiveTools(HammerTarget target, TerrainTools terrain)
 {
     [McpServerTool(Name = "prefab_complex_live", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Prepare a complete SHA/revision-checked complex prefab and optionally insert the supported subset directly into unsaved Hammer++. Requires current scene_live/workshop_inspect revision, absolute local prefabPath, namespace, optional anchor/position [x,y,z]. Translation position-anchor locks UV; internal point I/O/parent names are rewritten and checked against live targetnames. preview=true returns prefabHash, canonical previewHash, full geometry/entities/groups manifest and optional includeVmf=true fragment. Capability nativePointInsert plus ApplyPrefab native preflight enables commit only for visible UNGROUPED ordinary world brushes + point entities/I/O. Groups/VisGroups, hidden objects, custom editor/side metadata, non-default rotation/lightmap/smoothing, non-ASCII/quoted native fields and unsupported dependencies remain full-preview-only. preview=false REQUIRES BOTH expectedPrefabHash and expectedPreviewHash from the same reviewed request; the file stays locked and target PID/path/revision are checked. Typed native insertion uses one Undo, returns actual created brush/entity IDs, and leaves the map unsaved. No clipboard access, global input, active-map replacement/write or disk copy. Native failure after dispatch returns inspect; stop and inspect Undo history, never retry blindly.")]
+    [Description("Prepare a SHA/revision-checked complex prefab and optionally insert it into unsaved Hammer++. Requires current scene_live revision, local prefabPath, namespace, optional anchor/position [x,y,z]. Translation locks UV and rewrites closed I/O/parent names. Default route uses nativePointInsert for visible ungrouped plain solids and points in one native Undo. For editor groups use editorPaste=true, which requires an unminimized UI. That route opens an owned temporary source tab, verifies its readback, copies it, pastes in place once, closes only the clean source and verifies two destination VMF exports including original objects, nested editor groups, manual VisGroups, memberships, side data and I/O. Commit requires allowClipboardOverwrite=true and replaces the internal Hammer++ object clipboard. The Windows clipboard is protected against writes during Copy. If it is busy no copy or paste is sent. Preview does not access the clipboard. Hidden/visibility-disabled sources are refused. Both routes require expectedPrefabHash and expectedPreviewHash from the same preview for preview=false and keep the input file locked. includeVmf=true returns the fragment. Source file data and active-map file are never replaced. Editor route reports actual created IDs and leaves changes unsaved. configName resolves real VTF dimensions for whole-period UV wrapping during source loading. Hammer may propagate a top-level group color to descendants. Reported normalizations and a color warning disclose that behavior while root colors and hierarchy remain verified. Its Undo grouping needs editor QA. On inspect stop and inspect the map/Undo before any retry.")]
     public object Preview(string revision, string prefabPath, string nameSpace, float[]? anchor = null,
         float[]? position = null, string? expectedPrefabHash = null, string? expectedPreviewHash = null,
-        bool includeVmf = false, bool preview = true)
+        bool includeVmf = false, bool preview = true, bool editorPaste = false, bool allowClipboardOverwrite = false,
+        string? configName = null)
     {
         bool dispatched = false;
         try
@@ -43,6 +44,22 @@ public sealed class PrefabComplexLiveTools(HammerTarget target, TerrainTools ter
             var names = before.Scene.Entities.Values.Select(e => e.TargetName).OfType<string>();
             var prepared = PrefabComplexPlan.Create(saved.Text, nameSpace, from, to, names, maximum);
             _ = PrefabComplexNative.VerifyPreviewHash(prepared,expectedPreviewHash,requireHash:!preview);
+            if (editorPaste)
+            {
+                dispatched = !preview;
+                var editorResult=terrain.ApplyEditorPrefab(revision,prepared,preview,allowClipboardOverwrite,configName);
+                return new
+                {
+                    ok=editorResult.Ok,mode=editorResult.Mode,readOnly=preview,
+                    route="editor",liveCommitAvailable=editorResult.Ok,
+                    result=editorResult,revision=editorResult.Revision,sourceRevision=revision,
+                    targetPath=before.Path,prefabPath=Path.GetFullPath(prefabPath),prefabHash,previewHash=prepared.PreviewHash,
+                    previewVmf=includeVmf?prepared.Vmf:null,
+                    report=prepared.Report with { LiveCommitAvailable=editorResult.Ok,CommitBlockers=editorResult.Ok?[]:[editorResult.Message], IntegrationPlan=[], Limitations=["Editor Copy/Paste Special requires explicit permission to replace the editor clipboard and an unminimized UI.","Source loading may add editor/FGD defaults; these are captured and checked in the pasted result.","Hidden sources and unsupported dependencies are refused. Compile/runtime behavior and Undo grouping require separate validation."] },
+                    requiresClipboardOverwrite=true,clipboardScope="editor",protectWindowsClipboardDuringCopy=true,
+                    limitation="Editor route opens an owned temporary tab and uses Copy/Paste Special. It requires an unminimized UI and explicit allowClipboardOverwrite=true at commit. Source/readback and destination full VMF exports verify preserved hierarchy and attributes. Undo grouping requires a separate editor QA check."
+                };
+            }
             PrefabComplexNativeObjects? native = null;
             WorkshopResult? preflight = null;
             string? refusal = null;

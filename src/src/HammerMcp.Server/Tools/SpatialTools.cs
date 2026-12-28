@@ -11,7 +11,7 @@ namespace HammerMcp.Server.Tools;
 /// <summary>Read-only geometric queries against explicitly versioned live or saved scenes.</summary>
 [McpServerToolType]
 [SupportedOSPlatform("windows")]
-public sealed class SpatialTools(HammerTarget target, TerrainTools? terrain = null)
+public sealed partial class SpatialTools(HammerTarget target, TerrainTools? terrain = null) : IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly SavedMapPickingCache _saved = new();

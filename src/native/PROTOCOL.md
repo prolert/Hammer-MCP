@@ -162,6 +162,11 @@ With the negotiated extension, `scene_read` can set numeric `includeOutputs=1`. 
 
 A patch starts with 1..256 operations. Each operation has an integer kind and object ID. Kind 1 updates planes using the complete side-ID set of one existing plain world solid. Kind 2 changes selected keys, optionally moves a point entity and appends outputs. Kind 3 creates a solid from planes, material and U/V axes with zero input IDs. Kind 4 removes an ordinary world solid for topology changes and requires an empty selection. The protocol is implemented in [WorkshopPlan](../src/HammerMcp.Core/Maps/WorkshopPlan.cs) and [workshop.inl](adapters/base/workshop.inl).
 
+### Preview 9 manual VisGroups
+
+- `manualGroupProtocol=1` enables `manual_groups` and the checked edit request on the supported x64 profile. The returned tree encodes manual group IDs, parents, names, visibility and memberships. The operation must refer to the current document, revision and tree.
+- The edit kinds are visibility, creation, renaming, reparenting, leaf deletion, assignment and removal of membership. Group creation returns the editor-assigned ID. The server verifies both tree and scene after dispatch. Automatic groups are excluded. Changing visibility can remove hidden objects from the selection. Undo coverage varies by operation.
+
 ### Preview 8 optional extension
 
 - `pointProtocol=1` on a workshop-enabled profile permits operation 7 in the existing scene edit packet. It carries an int32 zero ID, a length-prefixed ASCII point class (1 to 63 letters, digits or underscores), then the operation 2 body with a mandatory origin. No key deletion or output replacement. The class cannot be worldspawn, func_* or trigger_*. Model keys are reserved.

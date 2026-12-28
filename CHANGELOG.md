@@ -6,6 +6,14 @@ All notable changes to Hammer-MCP. Versions follow [SemVer](https://semver.org/)
 
 ## [Unreleased]
 
+### Terrain & Vision Preview 9
+
+- Local `--stdio --auto` adds `editor_session` restore and optional launch of a remembered project at startup.
+- `toolsplus_compile` builds an isolated saved-map copy, checks the logs and validates BSP, VIS and HDR data. Momentum wrappers default to `-novirtualmesh` for displacement compatibility. BSP files may be larger.
+- `playtest_run`, `playtest_observe` and `playtest_control` support a dedicated game run, matching map checks, JPEG capture, player positions and bounded movement. The game uses a non-input desktop by default.
+- `visgroup_native` edits manual group trees and memberships directly on supported Hammer++ 8873 x64. `spatial_updates` watches live geometry while enabled.
+- `prefab_complex_insert` writes to a separate VMF. `prefab_complex_live` with `editorPaste=true` preserves nested groups through a temporary tab and requires permission to replace the internal Hammer++ object clipboard. [Examples](docs/workshop.md).
+
 ### Terrain & Vision Preview 8
 
 - Local CLI project selection, optional path-based reconnection, tab inspection and switching, guarded File Open and in-place adapter refresh.

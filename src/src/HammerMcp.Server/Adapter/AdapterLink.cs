@@ -197,6 +197,19 @@ public sealed partial class AdapterLink
     public bool CanInsertPoints => CanEditScene && Hello?.PointProtocol == 1;
     public bool CanFilter => CanEditScene && Hello?.FilterProtocol == 1;
 
+    public bool CanUseManualGroups => CanEditScene && Hello?.ManualGroupProtocol == 1;
+
+    internal Task<JsonObject> ManualGroupsAsync(nint document, string? sceneRevision = null, string snapshot = "", string patch = "")
+    {
+        if (!CanUseManualGroups || target.Control.Paused || document == 0)
+            throw new InvalidOperationException("Manual group operations require a matching active editor in Auto mode.");
+        return AskLiveAsync(new JsonObject
+        {
+            ["cmd"] = "manual_groups", ["sceneRevision"] = sceneRevision ?? "", ["revision"] = snapshot,
+            ["patch"] = patch, ["document"] = document.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }, CancellationToken.None);
+    }
+
     internal Task<JsonObject> ManualFiltersAsync(nint document, string? revision = null, int group = -1,
         int desired = 0, string tree = "")
     {

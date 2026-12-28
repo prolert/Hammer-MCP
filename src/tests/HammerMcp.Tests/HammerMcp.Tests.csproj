@@ -17,6 +17,7 @@
     <Compile Include="..\..\src\HammerMcp.Server\ClientConfigs.cs" Link="Server\ClientConfigs.cs" />
     <Compile Include="..\..\src\HammerMcp.Server\AgentControl.cs" Link="Server\AgentControl.cs" />
     <Compile Include="..\..\src\HammerMcp.Server\Adapter\AdapterClient.cs" Link="Server\AdapterClient.cs" />
+    <Compile Include="..\..\src\HammerMcp.Shell\DesktopProcessLauncher.cs" Link="Shell\DesktopProcessLauncher.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\registry\hammers.json" Link="registry\hammers.json" CopyToOutputDirectory="PreserveNewest" />

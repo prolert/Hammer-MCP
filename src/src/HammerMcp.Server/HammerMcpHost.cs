@@ -17,6 +17,12 @@ namespace HammerMcp.Server;
 [SupportedOSPlatform("windows")]
 public static class HammerMcpHost
 {
+    private sealed class SpatialLifetime(SpatialTools spatial) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => spatial.DisposeAsync().AsTask();
+    }
+
     /// <summary>Services and tools shared by every transport; the caller adds the transport.</summary>
     public static IMcpServerBuilder AddServices(IServiceCollection services, HammerMcpServerOptions options, HammerTarget target, ActivityLog log)
     {
@@ -74,7 +80,12 @@ public static class HammerMcpHost
             .WithTools(new PlayerRouteTools(target));
         var live = options.AllowsShell && target.SavedVmf == null ? terrain : null;
         mcp.WithTools(new MapWorksetTools(target, live) { AllowWrites = options.AllowsShell });
-        mcp.WithTools(new SpatialTools(target, live));
+        var spatial = new SpatialTools(target, live);
+        services.AddSingleton<IHostedService>(new SpatialLifetime(spatial));
+        if (live != null && options.AllowsLiveEdits) mcp.WithTools(spatial);
+        else mcp.WithTools(typeof(SpatialTools).GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .Where(m => m.GetCustomAttribute<McpServerToolAttribute>() != null && m.Name != nameof(SpatialTools.Updates))
+            .Select(m => McpServerTool.Create(m, spatial)));
         mcp.WithTools(new PlaytestTools(target, gameData));
         void RegisterWorkshop<T>(T instance) where T : class
         {
@@ -92,8 +103,11 @@ public static class HammerMcpHost
         if (options.AllowsShell) mcp.WithTools(new ProceduralTools(target));
         if (live != null && options.AllowsLiveEdits)
         {
-            if (options.Mode == McpMode.Auto) mcp.WithTools(new AdapterRefreshTools(target));
+            if (options.Mode == McpMode.Auto)
+                mcp.WithTools(new AdapterRefreshTools(target)).WithTools(new PlaytestLiveTools(target, gameData));
             mcp.WithTools(new NativeWorkshopTools(terrain))
+                .WithTools(new ToolsPlusTools(target, gameData))
+                .WithTools(new NativeVisgroupTools(terrain))
                 .WithTools(new VisgroupMembershipTools(terrain))
                 .WithTools(new EditorDocumentTools(target))
                 .WithTools(new ModelPickLiveTools(target, gameData, terrain))

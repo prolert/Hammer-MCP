@@ -16,6 +16,7 @@ struct Request {
     int maxSize = 1280;
     bool filters = false;
     int groupIndex = -1, desiredState = 0;
+    bool manualGroups = false;
 };
 // Called by the adapter on its existing UI timer, pause, disconnect and uninstall.
 void Tick(HWND frame, bool stop = false);

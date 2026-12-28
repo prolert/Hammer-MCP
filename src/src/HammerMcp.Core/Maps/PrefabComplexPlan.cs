@@ -41,7 +41,12 @@ public sealed record PrefabComplexReport(int Brushes, int Entities, int Groups, 
         "Formatting/comments are normalized away. Object/editor/side scalar metadata and supported group hierarchy remain in the returned fragment."
     ];
 }
-public sealed record PrefabComplexPrepared(string Vmf, string PreviewHash, PrefabComplexReport Report);
+public sealed record PrefabEditorNormalization(string Kind,int SourceId,int? RootGroupId,string Before,string After);
+public sealed record PrefabTextureDimensions(int Width,int Height);
+public sealed record PrefabComplexPrepared(string Vmf, string PreviewHash, PrefabComplexReport Report)
+{
+    public PrefabEditorNormalization[] EditorNormalizations { get; init; } = [];
+}
 
 /// <summary>Verifiable clipboard-free preparation; deliberately does not dispatch an unsafe paste.</summary>
 public static class PrefabComplexPlan

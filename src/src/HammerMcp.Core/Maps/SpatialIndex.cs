@@ -35,6 +35,9 @@ public sealed class SpatialIndex
     public int SkippedSolids { get; }
     public int UnlocatedEntities { get; }
 
+    /// <summary>Build the triangle BVH before serving the first ray query.</summary>
+    public void PrepareRayIndex() => _ = _triangleTree.Value;
+
     private SpatialIndex(IReadOnlyList<MapPicking.Solid> solids, IReadOnlyList<VmfEntity> entities, bool includeHidden, int skipped)
     {
         var items = new List<Item>(); var primitives = new List<Primitive>(); var bodies = new Dictionary<int, List<Body>>();

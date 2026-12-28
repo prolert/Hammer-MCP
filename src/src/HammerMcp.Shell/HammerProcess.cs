@@ -49,7 +49,7 @@ public sealed record HammerProcess(int ProcessId, string Name, string ExePath, n
         // Include WOW64 modules when MCP is x64 and the editor is x86.
         // Inspect loaded modules: stock Hammer and Hammer++ can share the same install.
         const uint modules = 0x08, modules32 = 0x10;
-        using var snapshot = CreateToolhelp32Snapshot(modules | modules32, (uint)ProcessId);
+        using var snapshot = ModuleSnapshot(modules | modules32, (uint)ProcessId);
         if (snapshot.IsInvalid)
             return false;
         var entry = new ModuleEntry { Size = (uint)Marshal.SizeOf<ModuleEntry>() };
@@ -74,6 +74,19 @@ public sealed record HammerProcess(int ProcessId, string Name, string ExePath, n
         public nint Module;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Name;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Path;
+    }
+
+    // Shell extensions can load while the editor's File Open dialog is being created.
+    // Retry only the read-only module snapshot on ERROR_BAD_LENGTH, never the UI operation.
+    private static SafeFileHandle ModuleSnapshot(uint flags, uint processId)
+    {
+        for (int attempt = 0; ; ++attempt)
+        {
+            var handle = CreateToolhelp32Snapshot(flags, processId);
+            if (!handle.IsInvalid || Marshal.GetLastWin32Error() != 24 || attempt == 5) return handle;
+            handle.Dispose();
+            Thread.Sleep(10);
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

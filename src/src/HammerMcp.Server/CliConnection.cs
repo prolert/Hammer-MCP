@@ -42,6 +42,8 @@ public sealed partial class CliConnection(HammerTarget target, ActivityLog log, 
             }
         }
         await RefreshAsync(_stop.Token);
+        if (target.AttachedPid == null && _remembered is { Startup: not null } project)
+            _startup = RestoreOnStartAsync(project, _stop.Token);
         _polling = PollAsync();
     }
 
@@ -214,6 +216,7 @@ public sealed partial class CliConnection(HammerTarget target, ActivityLog log, 
         await _stop.CancelAsync();
         if (_polling is not null)
             await _polling;
+        if (_startup != null) await _startup;
         _stop.Dispose();
     }
 }

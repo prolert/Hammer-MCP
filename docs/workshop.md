@@ -1,6 +1,6 @@
-# Source 1 workshop tools · Preview 8
+# Source 1 workshop tools · Preview 9
 
-[Русский: рабочий процесс Preview 8](workshop.ru.md).
+[Русский — рабочий процесс Preview 9](workshop.ru.md).
 
 These tools inspect and edit Source 1 VMFs, ordinary brushes, entity I/O and mounted game assets. Start with the [mapper guide](mappers.md) for client setup. For an editor-free session, bind a saved map with `hammer-mcp-cli.exe --stdio --vmf C:\maps\demo.vmf`. Native reads and direct edits require the matching Hammer++ adapter in Auto mode. See [native terrain and scene setup](native-terrain.md).
 
@@ -21,8 +21,12 @@ Examples below are MCP `tools/call` parameters. Replace sample object IDs, verte
 | `procedural_geometry`, `entity_batch_copy`, `prefab_export`, `prefab_insert`, `visgroup_create/rename/assign/delete` | Saved VMF | New VMF copy only |
 | `workshop_inspect` | Unsaved live Hammer++ document | Nothing |
 | `workshop_apply` | Unsaved live Hammer++ document | Live document when `preview:false`. No disk write |
-| `prefab_complex_live` | Explicit prefab file and current live target | Full preview; capability/preflight-checked native insertion of the supported ungrouped subset |
-| `editor_session`, `editor_document` | Running processes and open MDI tabs | Select a target/tab or explicitly open a VMF; no save or editor restart |
+| `prefab_complex_live` | Explicit prefab file and current live target | Native insertion of the supported ungrouped subset, or explicit editor paste with group verification |
+| `editor_session`, `editor_document` | Running processes, remembered project and open MDI tabs | Select a target/tab, open a VMF or restore the remembered project when its editor is closed |
+| `toolsplus_compile` | Selected game config, compiler files and saved VMF | A fresh temporary map/BSP copy, stage logs and build report |
+| `playtest_run`, `playtest_observe`, `playtest_control` | One explicit BSP and the owned local game run | Unique staged map/config, game launch, supported player commands, captures and local evidence archive |
+| `visgroup_native` | Complete manual VisGroup tree, memberships and live scene | Direct group metadata and visibility changes through the matched editor adapter |
+| `spatial_updates` | Native scene/terrain deltas for a pinned document | Warm spatial cache in server memory |
 | `model_pick_live` | Captured projection, current native scene and mounted model meshes | Nothing; returns entity IDs, does not select objects |
 | `visgroup_membership_live` | Native scene, User tree and current selection | Add one brush membership through UI; commit uses temporary verification exports |
 | `playtest_report` | Explicit console text/file, optional screenshot and build timestamps | Nothing; no game/editor/compile control |
@@ -65,6 +69,44 @@ Within the attached PID, use `editor_document(action:"inspect")` to inspect tabs
 After switching, recheck `hammer_status`, capability flags and the full active path. Obtain fresh scene revisions, indices and frame/projection IDs. The normal live cycle is **capture → identify → inspect scene → preview → apply the reviewed revision → capture/inspect again**. Saving is a separate accepted action.
 
 `adapter_refresh(userRequested:true, expectedVersion?:"...")` is only for an explicit user request to reload this server's owned adapter in the same Hammer process. Deploy the new native adapter beside the running server first. It requires Auto mode with no other tools or pending approvals and verifies unload/bye/new Hello. It never force-unloads another connection or reopens the map. A failed stage requires inspection. Refreshing the native DLL does **not** replace the running MCP server executable or add newly compiled C# tools to it.
+
+### Restore a remembered project
+
+First select the intended open map with `editor_session(action:"select", ..., remember:true)`. After that editor closes, `action:"restore"` can preview launching its remembered local installation and VMF. Supply the exact remembered `expectedMap` and a unique `configName` from that installation.
+
+```json
+{"name":"editor_session","arguments":{"action":"restore","expectedMap":"C:/maps/demo.vmf","configName":"Momentum Mod - Tools++","preview":true}}
+```
+
+Review `wouldLaunch`, `existingPid`, `installation` and the selected profile, then repeat with `preview:false`. An already active matching project is reused. Another active tab, an ambiguous process set or a recovery dialog requires inspection through `editor_session`/`editor_document`. A restore attempt waits up to 60 seconds for loading and selects the normal game-profile dialog once.
+
+To enable one restore attempt on each future local CLI `--stdio --auto` startup, use `autoStart:true` with the reviewed restore commit. This setting stores the selected profile and editor EXE hash. A changed editor requires a new enrollment. Use `autoStart:false` on restore to disable the setting. Closing Hammer during a running CLI session leaves it closed until another explicit restore or CLI startup.
+
+```json
+{"name":"editor_session","arguments":{"action":"restore","expectedMap":"C:/maps/demo.vmf","configName":"Momentum Mod - Tools++","preview":false,"autoStart":true}}
+```
+
+Editor launch uses the CLI's current Windows desktop. For isolated tests, start the CLI on the non-input desktop that should host Hammer++. Recheck `hammer_status`, the full path and native capabilities after restoration.
+
+## Compile a saved map with Tools++
+
+`toolsplus_compile(configName?,resourcesDirectory?,preview:true,timeoutMinutes:10,strata:false,noVirtualMesh:null)` uses the selected game config's complete `vbsp++`/`vvis++`/`vrad++` family in one directory. The fixed Full HDR sequence runs VBSP++, full VVIS++, then VRAD++ `-hdr`. Momentum wrappers keep their own GameDir from `paths.txt`, enable Strata and retain the wrapper's visibility compatibility checks. For plain compilers, `strata:true` explicitly selects that format.
+
+When `noVirtualMesh` is omitted, the Momentum VBSP++ wrapper receives `-novirtualmesh` to avoid the displacement virtual-physics path that failed in the local engine test. The option affects only VBSP++. Other compiler families default to leaving it off. Set `noVirtualMesh` explicitly to choose either behavior. Disabling virtual meshes can increase physics data and BSP size. Inspect the preview's arguments for the selected setting.
+
+```json
+{"name":"toolsplus_compile","arguments":{"configName":"Momentum Mod - Tools++","resourcesDirectory":"C:/maps/compile-resources","preview":true}}
+```
+
+The preview shows the effective game, configured compiler paths, argument tokens and FGD/resource sources. After review, repeat with `preview:false`. The build creates a new UUID directory under `TEMP/Hammer-MCP/ToolsPlus` and copies the saved VMF there. The result includes `result.CopiedMap`, `result.BspPath`, `result.BspHash`, `result.SourceHash`, `result.ReportPath` and each stage's `LogPath`. `timeoutMinutes` accepts 1–120 per stage.
+
+When the selected config has one primary FGD, the tool stages it under the GameData name required by the effective `gameinfo.txt`, together with bounded relative `@include` files. An explicit matching FGD in `resourcesDirectory` takes precedence. Use that directory for `lights.rad` and other compile resources. Compiler diagnostics report missing resources, leaks, bad FGD parsing and failed output checks even when the process exits with code zero. Warnings remain visible. Successful output requires a valid BSP, portal/visibility agreement and HDR lightdata.
+
+```json
+{"name":"toolsplus_compile","arguments":{"configName":"Momentum Mod - Tools++","resourcesDirectory":"C:/maps/compile-resources","preview":false,"timeoutMinutes":10}}
+```
+
+This compiles saved content in a separate directory. Save intentional live edits before building. Collapse `func_instance` dependencies in Hammer before using this isolated-copy route. A different selected document stops remaining stages. The tool leaves deployment and game testing to the caller.
 
 ## See the current camera view
 
@@ -156,6 +198,20 @@ Follow these steps to discover assets.
 Normal calls synchronize the source once and reuse the BVH when its revision is unchanged. An optional `revision` with `reuseRevision:false` requires that the newly observed source still matches that spatial revision. There is no implicit stale fallback.
 
 **Snapshot reuse deliberately skips editor/file freshness checks.** Its response has `snapshotOnly:true` and `freshness:"not-checked"`. It can answer an old observation after later edits. It is not permission to edit using old IDs. The cache retains a bounded current observation, not an archive: source, visibility or revision changes can invalidate a token. Saved freshness uses file metadata. Live freshness is a native observation.
+
+### Keep the live index warm during manual edits
+
+Use `spatial_updates(action:"start",intervalMs:500,includeHidden:false)` to observe the current native document in the background. The observer pins PID, process start time, MDI tab and full VMF path. It prepares the triangle BVH after observed geometry/terrain changes. `intervalMs` accepts 100–5000 and controls observation latency.
+
+```json
+{"name":"spatial_updates","arguments":{"action":"start","intervalMs":500,"includeHidden":false}}
+{"name":"spatial_updates","arguments":{"action":"status"}}
+{"name":"spatial_updates","arguments":{"action":"stop"}}
+```
+
+`stop` waits for an in-flight read to settle. Polling suspends while another MCP operation runs, during pause, on adapter disconnection or after a document/process change. Large maps can consume CPU for observation and rebuilding. A status of `waiting` or `error` describes historical observation. Obtain a usable revision from `spatial_query`, `spatial_raycast` or `scene_live`.
+
+Ordinary queries still synchronize the editor once and adopt a warm index only for the exact revision and `includeHidden` policy. A deliberately retained `reuseRevision:true` snapshot keeps its historical meaning even while the observer runs. Stop the observer when its CPU cost is unnecessary.
 
 `free` reports `representedSpaceEmpty` after the requested filters. It does not prove that a player hull fits. Props are origin points in this index, not model bounds or meshes. Brush entities also appear as their owned brushes, so filter the two categories when counting. Displacements are open sheets. Their support brush volumes are excluded.
 
@@ -354,6 +410,33 @@ The copy editor preserves unrelated blocks/comments/geometry. Pages are 1–500 
 
 ## Prefabs and manual VisGroups
 
+### Direct manual VisGroup editing
+
+With `hammer_status.adapter.nativeVisgroups:true`, `visgroup_native` reads the complete manual tree and edits it through the adapter. Nested, hidden and off-screen memberships are addressable by ID. The normal live workflow is list, preview an explicit edit with the returned group revision, then commit that same edit with `preview:false`.
+
+```json
+{"name":"visgroup_native","arguments":{"includeMembers":true}}
+{"name":"visgroup_native","arguments":{"revision":"<group revision>","edit":{"action":"create","name":"Gameplay","parentId":0},"preview":true}}
+{"name":"visgroup_native","arguments":{"revision":"<same group revision>","edit":{"action":"create","name":"Gameplay","parentId":0},"preview":false}}
+```
+
+Use `createdGroupId` from a successful creation and reread the group tree before assigning objects.
+
+| `edit.action` | Relevant fields | Effect |
+| --- | --- | --- |
+| `create` | `name`, optional `parentId` | New root or child group. `parentId:0` means root |
+| `rename` | `groupId`, `name` | Rename one manual group |
+| `parent` | `groupId`, `parentId` | Move a group within the hierarchy |
+| `visible` | `groupId`, `shown` | Set visibility of a nonempty group and its descendants |
+| `assign`, `remove` | `groupId`, explicit `brushIds`/`entityIds` | Add or remove those memberships |
+| `delete` | `groupId` | Delete one leaf group while preserving its map objects |
+
+```json
+{"name":"visgroup_native","arguments":{"revision":"<fresh group revision>","edit":{"action":"assign","groupId":500,"brushIds":[110],"entityIds":[200]},"preview":true}}
+```
+
+New names accept 1–127 printable ASCII characters without quotes. `Auto` is reserved. Existing Unicode names can be read and addressed by ID. Automatic VisGroups are outside this API. Native group editing works without dialogs, selection commands or VMF exports and leaves the map unsaved. Hiding can deselect objects through the editor's normal visibility updates. Group metadata has no guaranteed Undo grouping, so reread and use an explicit inverse operation when needed. `mode:"inspect"` requires reviewing the document before another change.
+
 ### Live manual visibility
 
 Use `visgroup_live` with no arguments to inspect the User tree when `hammer_status.adapter.manualFilters` is true. The returned `revision` binds both the scene snapshot and filter state. To change one visible leaf by unique exact name, preview first and repeat with `preview:false`. Check the reported brush and entity IDs. To reverse the filter, set `shown` to the returned `previousShown` using the **new** revision.
@@ -431,19 +514,32 @@ File input is at most 64 MiB. Coordinates are finite within ±65536 HU, and crea
 
 ### Complex live prefab: full preview, bounded native subset
 
-`prefab_complex_live(revision,prefabPath,nameSpace,anchor?,position?,expectedPrefabHash?,expectedPreviewHash?,includeVmf:false,preview:true)` prepares an absolute local prefab file against the current live target. Translation is `position-anchor` (both default `[0,0,0]`) with UV lock; internal supported target/I/O/parent references are namespaced and checked against live targetnames. The full preview retains supported world-brush, point-entity/I/O, editor-group and manual-VisGroup structure. It returns raw-file-byte `prefabHash`, canonical UTF-8 `previewHash`, a manifest and optionally `previewVmf`.
+`prefab_complex_live(revision,prefabPath,nameSpace,anchor?,position?,expectedPrefabHash?,expectedPreviewHash?,includeVmf:false,preview:true,editorPaste:false,allowClipboardOverwrite:false,configName?)` prepares an absolute local prefab file against the current live target. Translation is `position-anchor` (both default `[0,0,0]`) with UV lock. Internal supported target/I/O/parent references are namespaced and checked against live targetnames. The full preview retains supported world-brush, point-entity/I/O, editor-group and manual-VisGroup structure. It returns raw-file-byte `prefabHash`, canonical UTF-8 `previewHash`, a manifest and optionally `previewVmf`.
 
 ```json
 {"name":"prefab_complex_live","arguments":{"revision":"<current scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"includeVmf":true,"preview":true}}
 ```
 
-Commit is available only when `liveCommitAvailable:true` after native preflight and `hammer_status.adapter.nativePointInsert:true`. The native subset is **visible ungrouped ordinary world brushes + point entities and supported I/O/parent references**, at most 256 created objects total. Groups/VisGroups, hidden objects, custom editor/side metadata and non-default side rotation/lightmap/smoothing (defaults 0/16/0) remain full-preview-only; they are not silently flattened. Brush entities, displacements, instances, scripts and unsupported/external dependencies are refused. Native fields need bounded printable ASCII without quotes, coordinates within ±65536 HU; each point supports at most 64 attributes and 128 outputs. Both source input and canonical preview are limited to 2 MiB.
+The default native route commits when `liveCommitAvailable:true` after native preflight and `hammer_status.adapter.nativePointInsert:true`. It supports **visible ungrouped ordinary world brushes + point entities and supported I/O/parent references**, at most 256 created objects total. Groups/VisGroups and extended metadata need the explicit editor route below. Hidden objects, brush entities, displacements, instances, scripts and unsupported/external dependencies are refused. Native fields need bounded printable ASCII without quotes, coordinates within ±65536 HU. Each point supports at most 64 attributes and 128 outputs. Both source input and canonical preview are limited to 2 MiB.
 
 ```json
 {"name":"prefab_complex_live","arguments":{"revision":"<same reviewed scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"expectedPrefabHash":"<prefabHash>","expectedPreviewHash":"<previewHash>","preview":false}}
 ```
 
 Repeat the same reviewed inputs with **both** hashes and revision. The source file stays locked across preparation/dispatch. The typed native route uses one Undo group and returns actual brush/entity IDs under `result`; preview IDs are placeholders. It never uses the clipboard, reopens/replaces the target map or writes a destination copy. The map remains unsaved. On `mode:"inspect"` or a post-dispatch mismatch, inspect the map/Undo history and never retry automatically. Read `report.CommitBlockers` when only the full preview is available.
+
+### Preserve prefab groups through the editor
+
+For supported grouped prefabs, set `editorPaste:true` on the preview and commit. The matched native-scene adapter and an unminimized Hammer++ UI are required. The preview identifies the route and verifies the target revision. Commit additionally requires `allowClipboardOverwrite:true`, authorizing replacement of the internal Hammer++ object clipboard. The tool reserves the Windows clipboard during Copy without reading its contents. A busy Windows clipboard stops the operation before Copy.
+
+```json
+{"name":"prefab_complex_live","arguments":{"revision":"<scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"editorPaste":true,"configName":"Momentum Mod - Tools++","preview":true}}
+{"name":"prefab_complex_live","arguments":{"revision":"<same scene revision>","prefabPath":"C:/maps/prefabs/gate.vmf","nameSpace":"gate1","position":[500,0,0],"editorPaste":true,"configName":"Momentum Mod - Tools++","expectedPrefabHash":"<prefabHash>","expectedPreviewHash":"<previewHash>","allowClipboardOverwrite":true,"preview":false}}
+```
+
+The editor route opens its own temporary source tab, checks its loaded readback, copies it and pastes in place once. It then verifies full destination exports, including preservation of original objects, nested editor groups, manual VisGroups, memberships, side data and I/O. It closes only its clean temporary source tab and returns actual created IDs in the verification result. The target map stays unsaved. Temporary exports and clipboard replacement are part of this route.
+
+Hidden objects or visibility-disabled source memberships are refused. `configName` resolves VTF dimensions so texture offsets can be checked modulo whole texture periods after loading. Hammer can propagate a top-level group color into descendants, which appears in `normalizations` and the returned warning. Root colors and hierarchy remain checked. Treat `UndoSteps` as an observed result when present and inspect the history if it is absent. On `mode:"inspect"`, review the editor before retrying or undoing.
 
 ## Direct live workshop: inspect, preview, apply
 
@@ -567,6 +663,35 @@ The watcher runs only during that call. It does not reconstruct changes from bef
 Storage directories are isolated by a hash of the full map path, but the path itself remains inside local metadata. Worksets do not store VMF/geometry/raw keyvalues; the automatic journal does not store raw VMF, keyvalues, material names or free-form notes. Manual notes are user data, never agent instructions. Do not infer consent to publish them. Tool responses and viewport images are returned to the connected MCP client; local persistence does not control how that client processes returned content.
 
 `map_actions_clear` affects only this map's journal, not Hammer Undo, the VMF, saved map memory or worksets. First call it without `confirmed` to obtain the current confirmation token. Only after explicit user approval pass that same token with `confirmed:true`. New journal writes invalidate the token. Clearing is unavailable in read-only/approval-restricted modes. Do not clear automatically to resolve an editing error or conceal an uncertain operation.
+
+## Launch and observe a local game run
+
+`playtest_run` launches a selected local Source 1 game with one explicit compiled BSP. It supports the configured `momentum.exe`, `hl2.exe`, `portal2.exe` or `garrysmod.exe` and resolves the effective Momentum game directory from its configured executable. An already-running game with the same executable basename blocks a new launch.
+
+```json
+{"name":"playtest_run","arguments":{"bspPath":"<result.BspPath from toolsplus_compile>","configName":"Momentum Mod - Tools++","hiddenDesktop":true,"closeAfterCapture":false,"preview":true}}
+```
+
+Review the preview's `plan.SourceSha256`, then repeat with `expectedBspSha256` and `preview:false`. The game receives a unique `hmcp_*` map and capture config. `hiddenDesktop:true` is the default and creates an owned non-input desktop. The normal game startup can require Steam/login and execute the user's startup scripts. It consumes CPU/GPU while running. `width` defaults to 1280 and accepts 320–1920, `height` defaults to 720 and accepts 240–1080.
+
+```json
+{"name":"playtest_run","arguments":{"bspPath":"<reviewed BSP path>","configName":"Momentum Mod - Tools++","expectedBspSha256":"<plan.SourceSha256>","hiddenDesktop":true,"closeAfterCapture":false,"preview":false}}
+{"name":"playtest_observe","arguments":{"runId":"<runId>","timeoutSeconds":30}}
+```
+
+`playtest_observe` waits 1–60 seconds for that owned run, checks process identity, the staged BSP hash and a real `status` map line between fresh markers, then returns `getpos` diagnostics and a fresh JPEG. `mode:"pending"` can be observed again with the same `runId`. `mode:"captured"` confirms the uniquely named map and screenshot. Judge any traversal or collision test from the actual positions and images.
+
+Use `closeAfterCapture:false` for a series of tests. `playtest_control(action:"position")` requires both `position:[x,y,z]` and `angles:[pitch,yaw,roll]`. It uses the game's supported cheat commands and queues a new capture. `action:"move"` accepts `forward`, `back`, `moveleft`, `moveright`, `jump` or `duck` for 0.05–3 seconds, default 0.5. Inputs are released after the requested duration, including cancellation handling. The duration is wall-clock time.
+
+```json
+{"name":"playtest_control","arguments":{"runId":"<runId>","action":"position","position":[128,256,64],"angles":[0,90,0]}}
+{"name":"playtest_observe","arguments":{"runId":"<runId>"}}
+{"name":"playtest_control","arguments":{"runId":"<runId>","action":"move","direction":"forward","seconds":0.5}}
+{"name":"playtest_observe","arguments":{"runId":"<runId>"}}
+{"name":"playtest_control","arguments":{"runId":"<runId>","action":"close"}}
+```
+
+`action:"capture"` queues another frame, `close` requests normal quit, and `cleanup` handles an already exited owned run. With default `closeAfterCapture:true`, a successful observation requests normal quit automatically. Temporary file cleanup and engine preference restoration happen after confirmed exit. Captures, run logs, preference snapshots and the manifest are archived under `LocalApplicationData/Hammer-MCP/Playtest/runs/<runId>`. Interrupted or conflicting runs require inspection of their manifest and cleanup report. The game-control state belongs to the current MCP process.
 
 ## Import evidence from a game run
 

@@ -15,19 +15,35 @@ internal static class AgentInstructions
         sounds, sound script names (Ambient.Wind), sprites and particles of the game by name (loose files and VPKs) - use
         its keyValue for model / material / message keyvalues instead of guessing paths.
 
-        Source 1 Preview 8 terrain, vision and workshop, when listed by tools/list
+        Source 1 Preview 9 terrain, vision and workshop, when listed by tools/list
         - For local CLI --stdio --auto, editor_session lists editors even if no target is attached. Use the exact
           pid, started string and expectedMap from list to select the intended active VMF. Remember the project only
           when requested. If the remembered VMF is inactive, use locate then editor_document inspect and activate
           by full path. Reuse an existing tab. Open a file only on request, and leave unexpected dialogs to the user.
           Select again after an intentional project switch. Always recheck hammer_status before editing.
+        - With explicit permission, preview editor_session action=restore with the remembered expectedMap and a
+          configName. Commit with preview=false to start or reconnect. Enroll autoStart=true only on explicit request.
+          It makes one attempt per local --auto startup. Leave unexpected dialogs and other active projects alone.
+        - toolsplus_compile previews a Full HDR build on the saved VMF. Inspect findings after commit. Momentum
+          wrappers default to noVirtualMesh=true for displacement compatibility. Keep the BSP path and SHA.
+          To test a trusted BSP on request, preview playtest_run, then commit with expectedBspSha256. Prefer a
+          hidden desktop. Use playtest_observe for a fresh in-game JPEG, map check and positions. For movement
+          set closeAfterCapture=false at launch, use playtest_control, observe again and close the owned run.
+          A successful build, queued command or screenshot alone cannot prove traversal.
+        - Start spatial_updates only when continuous live refresh is useful. Stop it after the session. Requery
+          spatial data after a manual edit. A historical token still identifies the older geometry.
         - On explicit request after installing compatible adapter files, adapter_refresh can update our connection
           in place. Check its result and hammer_status, discard revision tokens, then read the current scene.
           Do not close the editor or another client's connection. A new server executable needs a new MCP session.
         - model_pick_live uses projectionId to test static LOD0 model triangles, with geometric occlusion caveats.
-          visgroup_membership_live checks one world brush via editor dialogs and two temporary exports at commit.
+          Prefer visgroup_native for manual groups when nativeVisgroups is available. Preview with the live
+          revision, verify the result and re-read after changes. Hidden objects can lose selection. Automatic
+          groups belong to the editor. visgroup_membership_live is an older dialog-based fallback.
           prefab_complex_live can create ungrouped plain solids and points with I/O together on nativePointInsert.
-          Review both hashes and liveCommitAvailable first. Grouped or lossy inputs remain preview-only.
+          For nested groups preview editorPaste=true. Review both hashes and liveCommitAvailable. This route
+          uses temporary tabs, exports and the Hammer++ object clipboard. Require explicit permission before passing
+          allowClipboardOverwrite=true. Inspect uncertain results before any retry. Check returned normalizations.
+          Use prefab_complex_insert for a separate VMF copy when the live route is unsuitable.
           playtest_report reads supplied game artifacts. It does not run the game or prove collision or movement.
         - Use the running tool schema and hammer_status capabilities. A server update alone does not grant an older
           adapter nativeWorkshop, nativeMaterials, nativeEntityEdit or editorFrame support. Keep the full opaque scene/terrain

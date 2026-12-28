@@ -14,7 +14,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # stati
 # sources are UTF-8 ("…" in UI strings); MSVC would read them as the ANSI code page otherwise
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-  HMCP_NATIVE_VERSION="${PROJECT_VERSION}-preview.8")
+  HMCP_NATIVE_VERSION="${PROJECT_VERSION}-preview.9")
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   set(HMCP_BITS 64)
 else()

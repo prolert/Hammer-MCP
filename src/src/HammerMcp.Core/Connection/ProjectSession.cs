@@ -9,6 +9,8 @@ public sealed record EditorInstance(AutoAttachCandidate Process, string? ActiveM
 /// <summary>Remember a document, never a reusable PID or a command to execute.</summary>
 public sealed record ProjectBinding(string Installation, string Map)
 {
+    public StartupPreference? Startup { get; init; }
+
     public static ProjectBinding Create(string installation, string map)
     {
         if (string.IsNullOrWhiteSpace(map) || !Path.IsPathFullyQualified(map) ||
@@ -55,7 +57,7 @@ public sealed class ProjectPreference
             using var input = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (input.Length is <= 0 or > 32768) throw new InvalidDataException("Invalid remembered project size.");
             var saved = JsonSerializer.Deserialize<ProjectBinding>(input) ?? throw new InvalidDataException("Empty project.");
-            return ProjectBinding.Create(saved.Installation, saved.Map);
+            return ProjectRestore.Validate(saved);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is JsonException or ArgumentException or NotSupportedException)
@@ -64,7 +66,7 @@ public sealed class ProjectPreference
 
     public void Save(ProjectBinding binding)
     {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(ProjectBinding.Create(binding.Installation, binding.Map));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(ProjectRestore.Validate(binding));
         if (bytes.Length > 32768) throw new ArgumentException("Project paths exceed the preference budget.");
         string directory = Path.GetDirectoryName(FilePath)!;
         Directory.CreateDirectory(directory);
