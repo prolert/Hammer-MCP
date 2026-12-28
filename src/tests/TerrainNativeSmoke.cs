@@ -180,15 +180,26 @@ try
 
     async Task CheckWorkshop(bool changed)
     {
-        var mesh = await Call("workshop_inspect", new { brushId = 10 });
-        var graph = await Call("entity_io", new { entityId = 100, liveScene = true });
-        var scene = await Call("scene_live", new { entityIds = new[] { 100 } });
-        var point = scene["entities"]![0]!;
-        Require(JsonNode.DeepEquals(mesh["mesh"], oldMesh["mesh"]) != changed &&
-            (int?)graph["result"]?["total"] == (changed ? 1 : 0) &&
-            (changed ? (string?)point["targetName"] == "lab_test" : string.IsNullOrEmpty((string?)point["targetName"])) &&
-            (float?)point["origin"]?[0] == (changed ? 92 : 96),
-            "One history command did not restore brush, properties, position and output together.");
+        // Menu commands are posted asynchronously. Never repeat an Undo while
+        // waiting for its effect or compare fields from different observations.
+        var wait = Stopwatch.StartNew();
+        string? last = null;
+        do
+        {
+            var mesh = await Call("workshop_inspect", new { brushId = 10 });
+            var graph = await Call("entity_io", new { entityId = 100, liveScene = true });
+            var scene = await Call("scene_live", new { entityIds = new[] { 100 } });
+            var point = scene["entities"]![0]!;
+            string? rev = (string?)mesh["revision"];
+            if (!string.IsNullOrEmpty(rev) && (string?)graph["revision"] == rev && (string?)scene["revision"] == rev &&
+                JsonNode.DeepEquals(mesh["mesh"], oldMesh["mesh"]) != changed &&
+                (int?)graph["result"]?["total"] == (changed ? 1 : 0) &&
+                (changed ? (string?)point["targetName"] == "lab_test" : string.IsNullOrEmpty((string?)point["targetName"])) &&
+                (float?)point["origin"]?[0] == (changed ? 92 : 96)) return;
+            last = $"mesh={rev}, graph={graph["revision"]}, scene={scene["revision"]}, entity={point}";
+            await Task.Delay(50, timeout.Token);
+        } while (wait.Elapsed < TimeSpan.FromSeconds(3));
+        throw new InvalidOperationException($"One history step did not restore the expected workshop state (changed={changed}). {last}");
     }
 
     var profile = await Call("terrain_profile", new { });
