@@ -4,9 +4,9 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.5) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.5/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.5/samples/terrain-lab.vmf)
+**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.6) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.6/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.6/samples/terrain-lab.vmf)
 
-This fork adds 3D inspection, terrain brushes, PLAYERCLIP generation and route checks. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
+The [mapper workshop](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.6/docs/workshop.md) adds brush and entity batches with native Undo, spatial queries, terrain tools, PLAYERCLIP, prefabs and a visual asset browser. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
 
 <p align="center">
   <b>Let AI agents see and edit maps in Valve Hammer Editor — live.</b><br>
