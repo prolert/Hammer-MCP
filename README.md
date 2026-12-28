@@ -4,9 +4,9 @@
 
 <h1 align="center">Hammer-MCP</h1>
 
-**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.8) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.8/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.8/samples/terrain-lab.vmf)
+**Terrain & Vision for Source 1** · [Download Windows x64 or x86](https://github.com/prolert/Hammer-MCP/releases/tag/terrain-v1.0.0-preview.9) · [Quick start](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.9/docs/mappers.md) · [Sample VMF](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.9/samples/terrain-lab.vmf)
 
-The [mapper workshop](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.8/docs/workshop.md) adds brush and entity batches with native Undo, spatial queries, terrain tools, PLAYERCLIP, prefabs and a visual asset browser. Preview 8 remembers a selected project, switches tabs, refreshes the adapter in place and picks models from GPU frames. On a supported build it can insert plain brushes and linked point entities in one Undo step. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
+The [mapper workshop](https://github.com/prolert/Hammer-MCP/blob/terrain-v1.0.0-preview.9/docs/workshop.md) adds brush and entity batches with native Undo, spatial queries, terrain tools, PLAYERCLIP, prefabs and a visual asset browser. Preview 9 can reopen a remembered Hammer++ project, check Tools++ builds and capture the running game. On a supported editor you can edit manual VisGroups without dialogs, insert nested groups and track geometry changes as you work. Start with `--vmf` for a saved map or connect to Hammer++. The preview source is on [feature/terrain-vision](https://github.com/prolert/Hammer-MCP/tree/feature/terrain-vision).
 
 <p align="center">
   <b>Let AI agents see and edit maps in Valve Hammer Editor — live.</b><br>
